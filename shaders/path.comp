@@ -1,0 +1,116 @@
+layout(local_size_x=8,local_size_y=8) in;
+layout(rgba32f,binding=0) uniform image2D history;
+struct Tri{vec4 a,b,c,col,emit;};
+struct Node{vec4 lo,hi;};
+layout(std430,binding=0) readonly buffer Mesh{Tri tris[];};
+layout(std430,binding=1) readonly buffer Tree{Node nodes[];};
+layout(std430,binding=2) readonly buffer Lights{Tri lamps[];};
+uniform int frame,bounces,offsetSeed;
+uniform bool useBVH,mis;
+uint seed;
+float rand1(){
+ seed=seed*747796405u+2891336453u;
+ uint x=((seed>>((seed>>28u)+4u))^seed)*277803737u;
+ return float((x>>22u)^x)*(1./4294967296.);
+}
+vec3 normal(Tri t){return cross(t.b.xyz-t.a.xyz,t.c.xyz-t.a.xyz);}
+void hit(int i,vec3 o,vec3 d,inout float dist,inout int idx){
+ Tri t=tris[i];
+ vec3 e=t.b.xyz-t.a.xyz,f=t.c.xyz-t.a.xyz,h=cross(d,f),s=o-t.a.xyz;
+ float det=dot(e,h);if(abs(det)<1e-9)return;
+ float u=dot(s,h)/det;if(u<0.||u>1.)return;
+ vec3 q=cross(s,e);float v=dot(d,q)/det;if(v<0.||v+u>1.)return;
+ float l=dot(f,q)/det;if(l>.0004&&l<dist){dist=l;idx=i;}
+}
+int trace(vec3 o,vec3 d,inout float dist){
+ int idx=-1;
+ if(!useBVH){
+   for(int i=0;i<tris.length();i++)hit(i,o,d,dist,idx);
+   return idx;
+ }
+ vec3 inv=1./mix(d,vec3(1e-12),lessThan(abs(d),vec3(1e-12)));
+ int stack[56];int top=1;stack[0]=0;
+ while(top>0){
+  Node n=nodes[stack[--top]];
+  vec3 a=(n.lo.xyz-o)*inv,b=(n.hi.xyz-o)*inv,l=min(a,b),h=max(a,b);
+  if(max(max(l.x,l.y),max(l.z,0.))>min(min(h.x,h.y),min(h.z,dist))+.0001)continue;
+  int i=int(n.lo.w),j=int(n.hi.w);
+  if(j<0){stack[top++]=-j;stack[top++]=i;}
+  else for(int k=0;k<j;k++)hit(i+k,o,d,dist,idx);
+ }
+ return idx;
+}
+float power(float a,float b){return a*a/max(1e-25,a*a+b*b);}
+float smith(float c,float a2){return 2.*c/(c+sqrt(a2+(1.-a2)*c*c));}
+float prob(Tri t){return t.emit.w==1.?.88:t.emit.w==2.?.65:.2;}
+vec3 evalBSDF(Tri t,vec3 n,vec3 v,vec3 l,out float pdf){
+ vec3 h=normalize(v+l);
+ float nv=max(dot(n,v),1e-5),nl=max(dot(n,l),1e-5),nh=max(dot(n,h),0.),vh=max(dot(v,h),1e-5);
+ float a2=pow(t.col.w,4.),k=nh*nh*(a2-1.)+1.;
+ float D=a2/(PI*k*k);
+ vec3 f0=t.emit.w==2.?t.col.rgb:vec3(.04);
+ vec3 F=f0+(1.-f0)*pow(clamp(1.-vh,0.,1.),5.);
+ pdf=mix(nl/PI,D*nh/(4.*vh),prob(t));
+ return (t.emit.w==2.?vec3(0):(1.-F)*t.col.rgb/PI)+F*D*smith(nv,a2)*smith(nl,a2)/(4.*nv*nl);
+}
+float lightPDF(Tri t,float distance2,vec3 l){
+ return 2.*distance2/max(1e-12,float(lamps.length())*abs(dot(normal(t),l)));
+}
+vec3 directLight(vec3 p,vec3 n,vec3 v,Tri t){
+ Tri s=lamps[min(lamps.length()-1,int(rand1()*lamps.length()))];
+ if(!on(int(s.emit.w)-3))return vec3(0);
+ float u=sqrt(rand1()),w=rand1();
+ vec3 delta=mix(s.a.xyz,mix(s.b.xyz,s.c.xyz,w),u)-p,l=normalize(delta);
+ if(dot(l,n)<=0.)return vec3(0);
+ float dist=length(delta)-.002;
+ if(trace(p,l,dist)>=0)return vec3(0);
+ float lp=lightPDF(s,dot(delta,delta),l),bp;
+ vec3 f=evalBSDF(t,n,v,l,bp);
+ return s.emit.xyz*f*dot(n,l)*power(lp,bp)/lp;
+}
+vec3 integrate(vec3 o,vec3 d){
+ vec3 beta=vec3(1),sum=vec3(0),haze=vec3(0);
+ float prev=0.,trans=1.;
+ for(int i=0;i<=bounces;i++){
+   float dist=1e5;
+   int k=trace(o,d,dist);
+   if(k<0){sum+=beta*sky(d);break;}
+   Tri t=tris[k];vec3 p=o+d*dist,n=normalize(normal(t));
+   n=faceforward(n,d,n);
+   if(i==0){trans=exp(-.014*dist-.00038*dist*dist);haze=(1.-trans)*mist(d);}
+   if(t.emit.w==1.&&n.y>.9)n=wave(p);
+   float weight=(mis&&i>0&&t.emit.w>=3.)?power(prev,lightPDF(t,dist*dist,d)):1.;
+   sum+=beta*emission(t.emit)*weight;
+   if(i==bounces)break;
+   o=p+n*.001;
+   if(mis&&mask!=0)sum+=beta*directLight(o,n,-d,t);
+   vec3 x=normalize(cross(abs(n.y)>.95?vec3(1,0,0):vec3(0,1,0),n)),y=cross(n,x);
+   float a=2.*PI*rand1(),u=rand1();
+   bool micro=rand1()<prob(t);
+   float z=micro?sqrt((1.-u)/(1.+(pow(t.col.w,4.)-1.)*u)):sqrt(1.-u);
+   vec3 h=z*n+sqrt(max(0.,1.-z*z))*(cos(a)*x+sin(a)*y);
+   vec3 l=micro?reflect(d,h):h;
+   if(dot(n,l)<=0.)break;
+   vec3 f=evalBSDF(t,n,-d,l,prev);
+   beta*=f*dot(n,l)/max(1e-7,prev);
+   d=l;
+   if(i>=2){
+     float survive=clamp(max(beta.x,max(beta.y,beta.z)),.08,.95);
+     if(rand1()>survive)break;
+     beta/=survive;
+   }
+ }
+ return haze+trans*sum;
+}
+void main(){
+ ivec2 p=ivec2(gl_GlobalInvocationID.xy);
+ if(any(greaterThanEqual(p,ivec2(size))))return;
+ seed=uint(p.x+p.y*int(size.x))+uint(frame+offsetSeed)*1664525u+1013904223u;
+ float dx=rand1(),dy=rand1();
+ vec3 c=integrate(eye,ray((vec2(p)+vec2(dx,dy))/size));
+ if(any(isnan(c))||any(isinf(c)))c=vec3(0);
+ vec3 old=frame==0?vec3(0):imageLoad(history,p).rgb;
+ imageStore(history,p,vec4(mix(old,c,1./float(frame+1)),1));
+}
+
+

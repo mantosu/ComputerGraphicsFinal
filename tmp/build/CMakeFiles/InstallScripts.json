@@ -1,0 +1,9 @@
+{
+	"InstallScripts" : 
+	[
+		"D:/SYSU\u6587\u6863/\u4e13\u9009\u8bfe/\u5927\u4e09\u4e0a\u56fe\u5f62\u5b66/\u8bfe\u7a0b\u4f5c\u4e1a/\u671f\u672b\u5927\u4f5c\u4e1a/tmp/build/cmake_install.cmake",
+		"D:/SYSU\u6587\u6863/\u4e13\u9009\u8bfe/\u5927\u4e09\u4e0a\u56fe\u5f62\u5b66/\u8bfe\u7a0b\u4f5c\u4e1a/\u671f\u672b\u5927\u4f5c\u4e1a/tmp/build/vendor/glfw/cmake_install.cmake",
+		"D:/SYSU\u6587\u6863/\u4e13\u9009\u8bfe/\u5927\u4e09\u4e0a\u56fe\u5f62\u5b66/\u8bfe\u7a0b\u4f5c\u4e1a/\u671f\u672b\u5927\u4f5c\u4e1a/tmp/build/vendor/glfw/src/cmake_install.cmake"
+	],
+	"Parallel" : false
+}

@@ -1,0 +1,10 @@
+^D:\SYSU文档\专选课\大三上图形学\课程作业\期末大作业\VENDOR\GLFW\SRC\CMAKELISTS.TXT
+setlocal
+D:\Program\cmake-4.2.0-windows-x86_64\bin\cmake.exe -SD:/SYSU文档/专选课/大三上图形学/课程作业/期末大作业 -BD:/SYSU文档/专选课/大三上图形学/课程作业/期末大作业/tmp/build --check-stamp-file D:/SYSU文档/专选课/大三上图形学/课程作业/期末大作业/tmp/build/vendor/glfw/src/CMakeFiles/generate.stamp
+if %errorlevel% neq 0 goto :cmEnd
+:cmEnd
+endlocal & call :cmErrorLevel %errorlevel% & goto :cmDone
+:cmErrorLevel
+exit /b %1
+:cmDone
+if %errorlevel% neq 0 goto :VCEnd

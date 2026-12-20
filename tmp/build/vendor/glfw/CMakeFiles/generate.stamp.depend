@@ -1,0 +1,18 @@
+# CMake generation dependency list for this directory.
+D:/Program/cmake-4.2.0-windows-x86_64/share/cmake-4.2/Modules/BasicConfigVersion-SameMajorVersion.cmake.in
+D:/Program/cmake-4.2.0-windows-x86_64/share/cmake-4.2/Modules/CMakeDependentOption.cmake
+D:/Program/cmake-4.2.0-windows-x86_64/share/cmake-4.2/Modules/CMakePackageConfigHelpers.cmake
+D:/Program/cmake-4.2.0-windows-x86_64/share/cmake-4.2/Modules/CheckCSourceCompiles.cmake
+D:/Program/cmake-4.2.0-windows-x86_64/share/cmake-4.2/Modules/CheckIncludeFile.cmake
+D:/Program/cmake-4.2.0-windows-x86_64/share/cmake-4.2/Modules/CheckLibraryExists.cmake
+D:/Program/cmake-4.2.0-windows-x86_64/share/cmake-4.2/Modules/FindPackageHandleStandardArgs.cmake
+D:/Program/cmake-4.2.0-windows-x86_64/share/cmake-4.2/Modules/FindPackageMessage.cmake
+D:/Program/cmake-4.2.0-windows-x86_64/share/cmake-4.2/Modules/FindThreads.cmake
+D:/Program/cmake-4.2.0-windows-x86_64/share/cmake-4.2/Modules/GNUInstallDirs.cmake
+D:/Program/cmake-4.2.0-windows-x86_64/share/cmake-4.2/Modules/Internal/CheckSourceCompiles.cmake
+D:/Program/cmake-4.2.0-windows-x86_64/share/cmake-4.2/Modules/WriteBasicConfigVersionFile.cmake
+D:/SYSU文档/专选课/大三上图形学/课程作业/期末大作业/vendor/glfw/CMakeLists.txt
+D:/SYSU文档/专选课/大三上图形学/课程作业/期末大作业/vendor/glfw/cmake_uninstall.cmake.in
+D:/SYSU文档/专选课/大三上图形学/课程作业/期末大作业/vendor/glfw/src/glfw3.pc.in
+D:/SYSU文档/专选课/大三上图形学/课程作业/期末大作业/vendor/glfw/src/glfw3Config.cmake.in
+D:/SYSU文档/专选课/大三上图形学/课程作业/期末大作业/vendor/glfw/src/glfw_config.h.in

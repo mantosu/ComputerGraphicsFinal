@@ -1,0 +1,13 @@
+file 'card0.png'
+duration 10
+file 'card1.png'
+duration 10
+file 'card2.png'
+duration 10
+file 'card3.png'
+duration 10
+file 'card4.png'
+duration 10
+file 'card5.png'
+duration 10
+file 'card5.png'

@@ -1,0 +1,24 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<Project ToolsVersion="18.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup>
+    <CustomBuild Include="D:\SYSU文档\专选课\大三上图形学\课程作业\期末大作业\tmp\build\CMakeFiles\3e01db3f04626bcc89d8132e65565eda\update_mappings.rule">
+      <Filter>CMake Rules</Filter>
+    </CustomBuild>
+    <CustomBuild Include="D:\SYSU文档\专选课\大三上图形学\课程作业\期末大作业\vendor\glfw\src\CMakeLists.txt" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="D:\SYSU文档\专选课\大三上图形学\课程作业\期末大作业\vendor\glfw\src\mappings.h.in">
+      <Filter>Header Files</Filter>
+    </None>
+    <None Include="D:\SYSU文档\专选课\大三上图形学\课程作业\期末大作业\vendor\glfw\CMake\GenerateMappings.cmake" />
+    <None Include="D:\SYSU文档\专选课\大三上图形学\课程作业\期末大作业\tmp\build\vendor\glfw\src\CMakeFiles\update_mappings" />
+  </ItemGroup>
+  <ItemGroup>
+    <Filter Include="CMake Rules">
+      <UniqueIdentifier>{F25A2C21-8F79-3970-92DD-09AD10A8CB38}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="Header Files">
+      <UniqueIdentifier>{387B3080-CF4D-3870-8F2C-388A0A97C3DE}</UniqueIdentifier>
+    </Filter>
+  </ItemGroup>
+</Project>

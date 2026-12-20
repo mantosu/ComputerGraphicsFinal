@@ -1,0 +1,10 @@
+^D:\SYSU文档\专选课\大三上图形学\课程作业\期末大作业\TMP\BUILD\CMAKEFILES\27547A658B48036421E0FF700197F205\GENERATE.STAMP.RULE
+setlocal
+D:\Program\cmake-4.2.0-windows-x86_64\bin\cmake.exe -SD:/SYSU文档/专选课/大三上图形学/课程作业/期末大作业 -BD:/SYSU文档/专选课/大三上图形学/课程作业/期末大作业/tmp/build --check-stamp-list CMakeFiles/generate.stamp.list --vs-solution-file D:/SYSU文档/专选课/大三上图形学/课程作业/期末大作业/tmp/build/StarTide.slnx
+if %errorlevel% neq 0 goto :cmEnd
+:cmEnd
+endlocal & call :cmErrorLevel %errorlevel% & goto :cmDone
+:cmErrorLevel
+exit /b %1
+:cmDone
+if %errorlevel% neq 0 goto :VCEnd

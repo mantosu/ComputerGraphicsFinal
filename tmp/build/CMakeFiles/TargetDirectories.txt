@@ -1,0 +1,11 @@
+D:/SYSU文档/专选课/大三上图形学/课程作业/期末大作业/tmp/build/CMakeFiles/ui.dir
+D:/SYSU文档/专选课/大三上图形学/课程作业/期末大作业/tmp/build/CMakeFiles/StarTide.dir
+D:/SYSU文档/专选课/大三上图形学/课程作业/期末大作业/tmp/build/CMakeFiles/INSTALL.dir
+D:/SYSU文档/专选课/大三上图形学/课程作业/期末大作业/tmp/build/CMakeFiles/ALL_BUILD.dir
+D:/SYSU文档/专选课/大三上图形学/课程作业/期末大作业/tmp/build/CMakeFiles/ZERO_CHECK.dir
+D:/SYSU文档/专选课/大三上图形学/课程作业/期末大作业/tmp/build/vendor/glfw/CMakeFiles/uninstall.dir
+D:/SYSU文档/专选课/大三上图形学/课程作业/期末大作业/tmp/build/vendor/glfw/CMakeFiles/INSTALL.dir
+D:/SYSU文档/专选课/大三上图形学/课程作业/期末大作业/tmp/build/vendor/glfw/CMakeFiles/ALL_BUILD.dir
+D:/SYSU文档/专选课/大三上图形学/课程作业/期末大作业/tmp/build/vendor/glfw/src/CMakeFiles/update_mappings.dir
+D:/SYSU文档/专选课/大三上图形学/课程作业/期末大作业/tmp/build/vendor/glfw/src/CMakeFiles/glfw.dir
+D:/SYSU文档/专选课/大三上图形学/课程作业/期末大作业/tmp/build/vendor/glfw/src/CMakeFiles/INSTALL.dir

@@ -1,0 +1,52 @@
+newmtl stone 
+Kd 0.34 0.41 0.52 
+Ke 0.0 0.0 0.0 
+Pr 0.8
+newmtl dark 
+Kd 0.09 0.14 0.24 
+Ke 0.0 0.0 0.0 
+Pr 0.8
+newmtl chalk 
+Kd 0.61 0.64 0.7 
+Ke 0.0 0.0 0.0 
+Pr 0.8
+newmtl basalt 
+Kd 0.18 0.22 0.34 
+Ke 0.0 0.0 0.0 
+Pr 0.8
+newmtl gold 
+Kd 0.95 0.54 0.17 
+Ke 0.0 0.0 0.0 
+Pr 0.32
+newmtl water 
+Kd 0.03 0.18 0.24 
+Ke 0.0 0.0 0.0 
+Pr 0.09
+newmtl glyph 
+Kd 1 0.58 0.15 
+Ke 3 1.74 0.45 
+Pr 0.8
+newmtl crystal 
+Kd 0.12 0.9 1 
+Ke 0.24 1.8 2 
+Pr 0.8
+newmtl petal 
+Kd 0.38 0.24 1 
+Ke 0.874 0.552 2.3 
+Pr 0.8
+newmtl reed 
+Kd 0.08 0.48 0.44 
+Ke 0.0 0.0 0.0 
+Pr 0.8
+newmtl fire0 
+Kd 1 0.26 0.045 
+Ke 22 5.72 0.99 
+Pr 0.8
+newmtl fire1 
+Kd 1 0.26 0.045 
+Ke 22 5.72 0.99 
+Pr 0.8
+newmtl fire2 
+Kd 1 0.26 0.045 
+Ke 22 5.72 0.99 
+Pr 0.8
