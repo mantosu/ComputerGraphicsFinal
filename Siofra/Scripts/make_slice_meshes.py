@@ -17,10 +17,13 @@ import slice_mesh as g
 import twin_mesh
 
 OUT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'SourceAssets', 'generated')
+# These come from cg_mesh.py, gate_mesh.py and court_mesh.py, which need numpy
+ELSEWHERE = ('SM_GateCave', 'SM_Way', 'SM_GateArch', 'SM_GateRoot', 'SM_Stairs', 'SM_FirePillar', 'SM_Great', 'SM_Trunk', 'SM_Tree', 'SM_HornRemains')
 
 # Each finer layer lies on top; the coarser one dips under it to avoid z-fighting.
 def far(x, y):
-    return g.ground(x, y, fine=False) - 60 * g.smooth(20, 160, g.near_edge(x, y))
+    # Behind the cleft lies the ground of the paved road (SM_Way in cg_mesh.py); this one goes down under it
+    return g.ground(x, y, fine=False) - 60 * g.smooth(20, 160, g.near_edge(x, y)) - 1500 * g.smooth(18150, 18900, x)
 
 
 def near(x, y):
@@ -74,7 +77,7 @@ if __name__ == '__main__':
     os.makedirs(OUT, exist_ok=True)
     if not sys.argv[1:]:  # a full run also clears out meshes that no longer exist
         for old in os.listdir(OUT):
-            if old.endswith('.glb') and old[:-4] not in JOBS and old[:-4] not in ('SM_SkullHorns', 'SM_GateCave', 'SM_Way'):  # those come from cg_mesh.py
+            if old.endswith('.glb') and old[:-4] not in JOBS and not old.startswith(ELSEWHERE):
                 os.remove(os.path.join(OUT, old))
     with ProcessPoolExecutor(6) as pool:
         for line in pool.map(run, sys.argv[1:] or JOBS):

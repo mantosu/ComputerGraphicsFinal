@@ -15,6 +15,7 @@ import unreal as ue
 HERE = ue.Paths.convert_relative_path_to_full(ue.Paths.project_dir()) + 'Scripts'
 sys.path.insert(0, HERE)
 import build_blockout as b  # noqa: E402
+import build_fire as burns  # noqa: E402
 import cleft_mesh as cm  # noqa: E402
 import slice_mesh as g  # noqa: E402
 
@@ -57,7 +58,7 @@ def import_generated():
         nanite = not name.startswith(('SM_BossWalker', 'SM_BossWeaver', 'SM_DragonGas', 'SM_LakeSheet', 'SM_Bolt'))  # nor can water
         if n.get_editor_property('enabled') != nanite:
             n.set_editor_property('enabled', nanite)
-            ue.get_editor_subsystem(ue.StaticMeshEditorSubsystem).set_nanite_settings(mesh, n, True)
+            mesh.set_editor_property('nanite_settings', n)  # builds it anew; StaticMeshEditorSubsystem is not there without a window
         assets.set_metadata_tag(mesh, 'source_md5', digest)
         assets.save_loaded_asset(mesh, False)
         ue.log('SIOFRA imported ' + name)
@@ -232,9 +233,41 @@ return normalize(lerp(n*float3(1.25,1.25,1.),float3(0,0,1),pool*.97));""",
     return finish(m)
 
 
+ROAD_SKY = """
+struct F {
+  float h(float3 p){ p=frac(p*.3183+.1); p*=17.; return frac(p.x*p.y*p.z*(p.x+p.y+p.z)); }
+  float n(float3 p){
+    float3 i=floor(p),f=frac(p); f=f*f*(3-2*f);
+    return lerp(lerp(lerp(h(i),h(i+float3(1,0,0)),f.x),lerp(h(i+float3(0,1,0)),h(i+float3(1,1,0)),f.x),f.y),
+                lerp(lerp(h(i+float3(0,0,1)),h(i+float3(1,0,1)),f.x),lerp(h(i+float3(0,1,1)),h(i+float3(1,1,1)),f.x),f.y),f.z);
+  }
+  float fbm(float3 p){ return .5*n(p)+.27*n(p*2.1+3.)+.15*n(p*4.3+7.)+.08*n(p*8.7+1.); }
+} f;
+float3 d=-normalize(V);
+float up=saturate(d.z);
+float w=f.fbm(d*5.);
+float cloud=smoothstep(.40,.80,f.fbm(d*3.1+w*.9+.55*(f.fbm(d*11.+2.)-.5)));
+cloud*=smoothstep(.04,.17,length(d-float3(.837,.385,.387)));  // a round cloud stood there and looked like a mistake
+float veil_=smoothstep(.35,.75,f.fbm(float3(d.xy*5.,d.z*2.4)+w*.7+4.));
+float3 col=lerp(float3(.052,.046,.158),float3(.011,.011,.042),smoothstep(-.02,.52,up));
+col+=cloud*lerp(float3(.040,.026,.125),float3(.020,.055,.135),smoothstep(.35,.65,f.fbm(d*4.+3.)))*lerp(.30,.85,up);
+col*=lerp(.72,1.25,veil_);
+for(int i=0;i<4;i++){
+  float s_=52.+i*56.;
+  float3 p=d*s_,c=floor(p);
+  float3 o=float3(f.h(c+.13),f.h(c+17.3),f.h(c+31.7))*.6+.2;
+  float keep=step(.700,f.h(c+53.1)), big=pow(f.h(c+97.3),4.);
+  float r=length(frac(p)-o)*max(lerp(980.,420.,big)/s_,8.);  // many, and some as large as in the game, but none larger than its cell
+  col+=keep*exp(-r*r*1.6)*lerp(float3(.62,.74,1.),float3(1.,.90,.86),f.h(c+71.9))*(.14+2.9*big);
+}
+return col;"""
+
+
 def star_material():
+    """Over the river teal and violet; once one has come through the cleft it has turned into the lighter violet over the road (ROAD_SKY)."""
     m = b.new_material('M_SliceStars', unlit=True, two_sided=True)
-    out(custom(m, """
+    view = node(m, 'CameraVectorWS')
+    river = custom(m, """
 struct F {
   float h(float3 p){ return frac(sin(dot(p,float3(127.1,311.7,74.7)))*43758.5453); }
   float n(float3 p){
@@ -257,15 +290,22 @@ for(int k=0;k<4;k++){
   float r=length(frac(p)-o)/s*1100.;
   col+=keep*exp(-r*r*1.6)*lerp(float3(.4,.7,1.),float3(1.,.88,.75),f.h(c+71.))*(.12+4.5*pow(f.h(c+97.),12.));
 }
-return col*smoothstep(-.08,.22,d.z);
-""", {'V': node(m, 'CameraVectorWS')}), 'MP_EMISSIVE_COLOR')
+return lerp(float3(.022,.030,.085),col,smoothstep(-.10,.20,d.z));  // never quite black at the edge of the world
+""", {'V': view})
+    out(custom(m, 'return lerp(A,B,smoothstep(17300.,19300.,C.x));', {'A': river, 'B': custom(m, ROAD_SKY, {'V': view}), 'C': node(m, 'CameraPositionWS')}), 'MP_EMISSIVE_COLOR')
     return finish(m)
 
 
 def mote_material():
+    """Every one of them drifts on a slow way of its own and glows now stronger, now weaker."""
     m = b.new_material('M_Mote', unlit=True)
-    m.set_editor_property('used_with_instanced_static_meshes', True)
-    out(node(m, 'Constant3Vector', constant=ue.LinearColor(1.1, 4.2, 5.5, 1)), 'MP_EMISSIVE_COLOR')
+    own, clock = node(m, 'PerInstanceRandom'), node(m, 'Time')
+    soft_spark(m, 'float a=I*6.283; return float3(.7,3.6,5.2)*f*.85*(.30+.95*pow(.5+.5*sin(T*(.5+.6*frac(I*7.3))+a*5.),2.));', {'I': own, 'T': clock})
+    out(custom(m, """
+float a=I*6.283, s=.65+.7*frac(I*13.7);
+float3 slow=float3(sin(T*.31*s+a),cos(T*.26*s+a*1.7),sin(T*.22*s+a*2.3))*float3(62.,62.,40.);
+float3 quick=float3(sin(T*.90*s+a*3.1),cos(T*.77*s+a*4.3),sin(T*1.05*s+a*5.9))*float3(11.,11.,8.);
+return slow+quick+N*1.2;  // the glow round it needs room""", {'I': own, 'T': clock, 'N': node(m, 'VertexNormalWS')}), 'MP_WORLD_POSITION_OFFSET')
     return finish(m)
 
 
@@ -291,48 +331,15 @@ def water_material(name='M_RiverWater', haze=(.011, .026, .044), ripple=1.):
     return finish(m)
 
 
-FLAME = (180., 270.)  # width and height of the box the flame is marched in, cm
+FLAME = (180., 270.)  # width and height of the box in which build_cine.py marches a flame of its own, cm
 
 
-def flame_material():
-    """Ray-marched fire: additive, seen from any side, rising and swaying with time."""
-    m = b.new_material('M_Flame', unlit=True)
+def soft_spark(m, color, pins, sharp=9.):
+    """Something small that glows: bright in its middle, nothing at its rim, so that nobody sees the ball it is painted on."""
     m.set_editor_property('blend_mode', ue.BlendMode.BLEND_ADDITIVE)
-    rel = node(m, 'Subtract')
-    mel.connect_material_expressions(node(m, 'WorldPosition'), '', rel, 'A')
-    mel.connect_material_expressions(node(m, 'ObjectPositionWS'), '', rel, 'B')
-    out(custom(m, """
-struct F {
-  float h(float3 p){ p=frac(p*.3183+.1); p*=17.; return frac(p.x*p.y*p.z*(p.x+p.y+p.z)); }
-  float n(float3 p){
-    float3 i=floor(p),f=frac(p); f=f*f*(3-2*f);
-    return lerp(lerp(lerp(h(i),h(i+float3(1,0,0)),f.x),lerp(h(i+float3(0,1,0)),h(i+float3(1,1,0)),f.x),f.y),
-                lerp(lerp(h(i+float3(0,0,1)),h(i+float3(1,0,1)),f.x),lerp(h(i+float3(0,1,1)),h(i+float3(1,1,1)),f.x),f.y),f.z);
-  }
-  float fbm(float3 p){ return .5*n(p)+.27*n(p*2.1+3.)+.15*n(p*4.3+7.)+.08*n(p*8.7+1.); }
-} f;
-float3 box=float3(%f,%f,%f)*.5;
-float3 d=-normalize(V), o=P;
-d+=step(abs(d),1e-4)*2e-4;  // ray-tracing shaders reject ?: on vectors
-float3 far3=(sign(d)*box-o)/d;
-float len=min(far3.x,min(far3.y,far3.z));
-len=max(0.,min(len,length(C-W)*(SD/PD-1.)));  // stop at solid things, so the bowl's rim hides what is behind it
-float dt=len/30.; float3 sum=0;
-for(int i=0;i<30;i++){
-  float3 q=o+d*(i+.5)*dt;
-  float z=q.z/box.z*.5+.5;
-  float2 s=float2(f.n(float3(z*2.6-T*1.3,T*.4,3.)),f.n(float3(z*2.6-T*1.1,T*.5,11.)))-.5;
-  float2 u=q.xy/box.x-s*z*.75;
-  float w=.62*smoothstep(-.05,.16,z)*pow(saturate(1.-z),.8);
-  float n=f.fbm(float3(u*3.4,z*4.6-T*2.4));
-  float k=saturate((w*(2.3*n-.12)-length(u))*4.2)*smoothstep(z*.62,z*.62+.22,n+.14);
-  sum+=lerp(float3(1.,.13,.012),float3(1.,.46,.10),saturate(k*1.7-.25))*k*dt;
-}
-return sum*.045;""" % (FLAME[0], FLAME[0], FLAME[1]),
-               {'P': rel, 'V': node(m, 'CameraVectorWS'), 'T': node(m, 'Time'), 'W': node(m, 'WorldPosition'),
-                'C': node(m, 'CameraPositionWS'), 'SD': node(m, 'SceneDepth'), 'PD': node(m, 'PixelDepth')}),
-        'MP_EMISSIVE_COLOR')
-    return finish(m)
+    m.set_editor_property('used_with_instanced_static_meshes', True)
+    pins = dict(pins, N=node(m, 'VertexNormalWS'), V=node(m, 'CameraVectorWS'))
+    out(custom(m, 'float f=saturate(dot(normalize(N),V)); f=pow(f,%f)+.10*f*f*f; %s' % (sharp, color), pins), 'MP_EMISSIVE_COLOR')
 
 
 def coal_material():
@@ -347,8 +354,12 @@ def coal_material():
 
 def ember_material():
     m = b.new_material('M_Ember', unlit=True)
-    m.set_editor_property('used_with_instanced_static_meshes', True)
-    out(node(m, 'Constant3Vector', constant=ue.LinearColor(26, 6.5, .9, 1)), 'MP_EMISSIVE_COLOR')
+    own, clock = node(m, 'PerInstanceRandom'), node(m, 'Time')
+    # Sparks: each one rises, sways, dies, and begins again below; it cools from yellow to red on its way
+    soft_spark(m, 'float u=frac(T*(.22+.2*frac(I*5.7))+I*9.1); return lerp(float3(26.,9.,1.9),float3(20.,2.6,.25),saturate(u*1.5))*f*1.3*smoothstep(0.,.12,u)*pow(1.-u,1.5);', {'I': own, 'T': clock}, 5.)
+    out(custom(m, """
+float u=frac(T*(.22+.2*frac(I*5.7))+I*9.1), a=I*6.283;
+return float3(sin(T*1.9+a*3.)*16.*u+sin(T*5.3+a*7.)*5.*u,cos(T*1.6+a*5.)*16.*u,-70.+230.*u);""", {'I': own, 'T': clock}), 'MP_WORLD_POSITION_OFFSET')
     return finish(m)
 
 
@@ -399,42 +410,6 @@ def pins_of(p, n, big):
     return {'P': p, 'N': n, 'G': big}
 
 
-def standing_sky_material():
-    """A piece of night sky stuck upright in the rock; the river climbs its face."""
-    m = b.new_material('M_StandingSky', unlit=True, two_sided=True)
-    out(custom(m, """
-struct F {
-  float h(float3 p){ p=frac(p*.3183+.1); p*=17.; return frac(p.x*p.y*p.z*(p.x+p.y+p.z)); }
-  float n(float3 p){
-    float3 i=floor(p),f=frac(p); f=f*f*(3-2*f);
-    return lerp(lerp(lerp(h(i),h(i+float3(1,0,0)),f.x),lerp(h(i+float3(0,1,0)),h(i+float3(1,1,0)),f.x),f.y),
-                lerp(lerp(h(i+float3(0,0,1)),h(i+float3(1,0,1)),f.x),lerp(h(i+float3(0,1,1)),h(i+float3(1,1,1)),f.x),f.y),f.z);
-  }
-  float fbm(float3 p){ return .5*n(p)+.27*n(p*2.1+3.)+.15*n(p*4.3+7.)+.08*n(p*8.7+1.); }
-} f;
-float3 d=-normalize(V);
-// Stars and clouds lie far behind the surface, so they slide against the rock as the viewer walks
-float2 q=float2(P.y+d.y/max(d.x,.2)*2600.,P.z+d.z/max(d.x,.2)*2600.);
-float bend=f.fbm(float3(P.y/190.,P.z/330.-T*.16,T*.05))-.5;
-q+=bend*float2(210.,90.);
-float cloud=smoothstep(.46,.86,f.fbm(float3(q/760.,2.)+f.fbm(float3(q/420.,7.))*.8));
-float3 col=float3(.004,.010,.028)+cloud*lerp(float3(.05,.05,.26),float3(.02,.30,.42),smoothstep(.3,.7,f.fbm(float3(q/900.,5.))));
-for(int k=0;k<3;k++){
-  float s=95.+k*70.; float2 g=q/s, c=floor(g);
-  float2 o=float2(f.h(float3(c,1.+k)),f.h(float3(c,17.+k)))*.6+.2;
-  float r=length(frac(g)-o)*s;
-  col+=step(.62,f.h(float3(c,31.+k)))*exp(-r*r/14.)*lerp(float3(.5,.8,1.),float3(1.,.9,.78),f.h(float3(c,43.+k)))*(.5+5.*pow(f.h(float3(c,57.+k)),6.));
-}
-// Threads of river water running upwards, strongest near the surface they come from
-float run=f.fbm(float3((P.y+bend*120.)/17.,P.z/520.-T*.55,4.));
-float thread=pow(saturate(1.-abs(run-.5)*9.),5.)*exp(-max(P.z,0.)/260.);
-col+=thread*float3(.08,.24,.34)*.55;
-col+=float3(.03,.13,.19)*exp(-max(P.z,0.)/45.)*(.5+run);
-return col*.85;
-""", {'P': node(m, 'WorldPosition'), 'V': node(m, 'CameraVectorWS'), 'T': node(m, 'Time')}), 'MP_EMISSIVE_COLOR')
-    return finish(m)
-
-
 def flicker_material():
     """Light function: the fire's light breathes a little."""
     m = b.new_material('M_FireFlicker')
@@ -463,8 +438,9 @@ def leaf_material(name, scan, tint):
 
 def build_materials():
     m = {'Stars': star_material(), 'Mote': mote_material(), 'Water': water_material(), 'Ground': ground_material(),
-         'Flame': flame_material(), 'Coal': coal_material(), 'Ember': ember_material(), 'Flicker': flicker_material(),
-         'FlameProxy': flame_proxy_material(), 'CleftRock': cleft_material(), 'StandingSky': standing_sky_material()}
+         'Flame': burns.orange(), 'Coal': coal_material(), 'Ember': ember_material(), 'Flicker': flicker_material(),
+         'FlameProxy': flame_proxy_material(), 'CleftRock': cleft_material(gain=1.05),
+         'FarRock': cleft_material('M_FarRock', (13., 5.7), gain=1.25, mossy=.35), 'GateStone': cleft_material('M_GateStone', (2.9, 1.3), gain=1.35, streaks=.35, mossy=.5)}
     masters = {}
     looks = dict(coastal_cliff_02=dict(Desat=.7, Moss=.3, Bright=.62),
                  mountainside=dict(Desat=.85, Moss=.12, Bright=.5, Detail=.8),
@@ -550,7 +526,7 @@ def build_ground():
     for name in sorted(G):
         if name.startswith(('SM_Near_', 'SM_Pebbles_')):
             place_at_origin(name, 'Ground')
-    a = b.put('Plane', 'Water', 'River', (15000, 0, 0), (52000, 30000, 100), label='RiverSurface', shadow=False)
+    a = b.put('Plane', 'Water', 'River', (20000, 0, 0), (120000, 120000, 100), label='RiverSurface', shadow=False)  # it goes on behind the road to the remains
     a.static_mesh_component.set_material(0, M['Water'])
 
 
@@ -558,12 +534,11 @@ def place_at_origin(name, mat):
     a = actors.spawn_actor_from_class(ue.StaticMeshActor, ue.Vector())
     a.static_mesh_component.set_static_mesh(G[name])
     a.static_mesh_component.set_material(0, M[mat])
-    b.register(a, name, 'Ground')
+    return b.register(a, name, 'Ground')
 
 
 def build_cavern():
-    a = b.put('Sphere', 'Stars', 'Cavern', (b.DOME[0], b.DOME[1], 0), (b.DOME[2] * 2, b.DOME[2] * 2, b.DOME[3] * 2),
-              label='StarCeiling', shadow=False)
+    a = b.put('Sphere', 'Stars', 'Cavern', (20000, 0, 0), (118000, 118000, 70000), label='StarCeiling', shadow=False)  # round everything one can walk to
     c = a.static_mesh_component
     c.set_editor_property('affect_dynamic_indirect_lighting', False)
     c.set_editor_property('affect_distance_field_lighting', False)
@@ -717,14 +692,16 @@ def fire(x, y, z=None):
     z = g.ground(x, y) if z is None else z
     place(G['SM_Plinth'], 'Stone', 'Fire', x, y, z - 42, rot(1.2, -.8, 14), .42, 'FirePlinth')
     place(G['SM_Brazier'], 'Brazier', 'Fire', x, y, z - 14, rot(.8, .6, 14), 1., 'FirePillar')
-    bowl = z - 14 + 318
+    flames(x, y, z - 14 + 318)
+
+
+def flames(x, y, bowl, power=150., reach=3600., shadow=True, sparks_=46):
+    """Coals, fire, its light and its sparks on something whose top is at `bowl`."""
     for i in range(11):
         a, d = R(0, 2 * math.pi), R(0, 36)
         place(G['SM_BlockC'], 'Coal', 'Fire', x + d * math.cos(a), y + d * math.sin(a), bowl + 3 + d * .3,
               rot(R(-30, 30), R(-30, 30), R(0, 360)), R(.22, .34), 'Coal')
-    flame = b.put('Cube', 'Flame', 'Fire', (x, y, bowl + FLAME[1] / 2 - 8), (FLAME[0], FLAME[0], FLAME[1]), label='Flame',
-                  shadow=False)
-    flame.static_mesh_component.set_collision_enabled(ue.CollisionEnabled.NO_COLLISION)
+    burns.stand('Flame', 'Flame', 'Fire', (x, y, bowl - 6), burns.BOX)
     # Lumen reflections skip translucent surfaces, so an unseen glowing body stands in for the flame in the water
     proxy = b.put('Sphere', 'FlameProxy', 'Fire', (x, y, bowl + 85), (62, 62, 150), label='FlameReflection', shadow=False)
     c = proxy.static_mesh_component
@@ -735,14 +712,15 @@ def fire(x, y, z=None):
     c = lamp.point_light_component
     c.set_mobility(ue.ComponentMobility.MOVABLE)
     c.set_editor_property('intensity_units', ue.LightUnits.CANDELAS)
-    c.set_intensity(150)
+    c.set_intensity(power)
     c.set_light_color(ue.LinearColor(1, .43, .13, 1))
-    c.set_attenuation_radius(3600)
+    c.set_attenuation_radius(reach)
+    c.set_cast_shadows(shadow)
     c.set_source_radius(28)
     c.set_editor_property('volumetric_scattering_intensity', 1.5)
     c.set_light_function_material(M['Flicker'])
     sparks = []
-    for _ in range(46):
+    for _ in range(sparks_):
         h = 380 * rng.random() ** 1.3
         a, d = R(0, 2 * math.pi), R(4, 26) + h * .13
         s = R(.006, .016)
@@ -757,23 +735,28 @@ def build_light():
     # Key light crosses the river, so the columns get a lit side facing the water
     key = named['CeilingGlow']
     key.set_actor_rotation(rot(0, -36, 78), False)
+    key.tags = [ue.Name(b.TAG), ue.Name('Key')]  # SiofraJourney.cpp changes its colour behind the blue gate
     c = key.get_component_by_class(ue.DirectionalLightComponent)
-    c.set_intensity(2.9)
+    c.set_editor_property('forward_shading_priority', 1)
+    c.set_intensity(3.2)
     c.set_light_color(ue.LinearColor(.64, .79, 1, 1))
     c.set_editor_property('volumetric_scattering_intensity', 1.6)
     c.set_editor_property('light_source_angle', 2.5)
-    named['StarAmbient'].light_component.set_intensity(3.2)
+    fill((.46, .50, 1.), 1.0, -24, -68)  # what the key leaves in shadow is violet, as in the Eternal City, and not black
+    fill((.30, .62, .95), .45, -14, 12)  # and the fronts of the mountains one walks towards
+    named['StarAmbient'].light_component.set_intensity(4.6)
     s = named['Grade'].get_editor_property('settings')
-    for k, v in dict(color_saturation=ue.Vector4(1.1, 1.1, 1.1, 1), color_contrast=ue.Vector4(1.12, 1.12, 1.12, 1),
-                     auto_exposure_bias=1.2).items():
+    for k, v in dict(color_saturation=ue.Vector4(1.1, 1.1, 1.1, 1), color_contrast=ue.Vector4(1.08, 1.08, 1.08, 1),
+                     auto_exposure_bias=1.3, lumen_skylight_leaking=.12).items():
         s.set_editor_property('override_' + k, True)
         s.set_editor_property(k, v)
     named['Grade'].set_editor_property('settings', s)
     c = named['CaveMist'].component
-    c.set_fog_density(.02)
-    c.set_editor_property('fog_inscattering_luminance', ue.LinearColor(.016, .05, .085, 1))
+    c.set_fog_density(.034)
+    c.set_editor_property('fog_cutoff_distance', 27000.)  # the stars are further off than that and stay clear
+    c.set_editor_property('fog_inscattering_luminance', ue.LinearColor(.026, .050, .112, 1))
 
-    # Drifting blue motes, still for now
+    # Drifting blue motes
     ball = b.SHAPES['Sphere']
     t = []
     for _ in range(420):
@@ -781,6 +764,20 @@ def build_light():
         s = R(.008, .024)
         t.append(ue.Transform(ue.Vector(x, y, max(0, g.ground(x, y)) + 30 + 700 * rng.random() ** 2), rot(), ue.Vector(s, s, s)))
     scatter(ball, 'Mote', 'Lighting', t, shadow=False)
+
+
+def fill(color, strength, pitch, yaw):
+    """Light from everywhere at once, so to say: no shadow, no highlight, nothing in the mist. It only keeps the dark sides of things readable."""
+    lamp = b.register(actors.spawn_actor_from_class(ue.DirectionalLight, ue.Vector(0, 0, 3000), rot(0, pitch, yaw)), 'Fill', 'Lighting')
+    c = lamp.get_component_by_class(ue.DirectionalLightComponent)
+    c.set_mobility(ue.ComponentMobility.MOVABLE)
+    c.set_intensity(strength)
+    c.set_light_color(ue.LinearColor(*color, 1))
+    c.set_cast_shadows(False)
+    c.set_editor_property('specular_scale', 0.)
+    c.set_editor_property('volumetric_scattering_intensity', 0.)
+    c.set_editor_property('atmosphere_sun_light', False)
+    return lamp
 
 
 def cam(name, eye, target, focal):
@@ -815,6 +812,8 @@ def build_extension():
                 actors.destroy_actor(a)
         elif folder == 'Siofra/Colonnade' and p.x > 16400:  # these now lie inside the mountain
             actors.destroy_actor(a)
+        elif folder == 'Siofra/Cavern' and p.x > dict(Ledge=15600, LedgeRock=15600, CaveWall=30000, FarWall=24000).get(str(a.get_actor_label()), 1e9):
+            actors.destroy_actor(a)  # the mountains of cleft_mesh.py stand there
 
     for x, y in fires:
         fire(x, y)
@@ -887,17 +886,19 @@ def water_temple():
     """
     place_at_origin('SM_CleftR', 'CleftRock')
     place_at_origin('SM_CleftL', 'CleftRock')
+    ring = place_at_origin('SM_CleftRing', 'FarRock')  # closes the valley on all other sides
+    ring.static_mesh_component.set_cast_shadow(False)  # else the whole river lay in its shade
 
-    # Paved way along the water, heaved and broken, that runs on into the cleft
-    way = [(14100, shore_y(14100) + 190), (15300, shore_y(15300) + 120), (16150, -1500), (16700, -1740), (17500, -1790)]
+    # Paved way along the water, heaved and broken, that runs through the cleft and up to the road behind it (build_ancestor_road.py)
+    way = [(14100, shore_y(14100) + 190), (15300, shore_y(15300) + 120), (16150, -1500), (16700, -1740), (17250, -1850), (18300, -1930), (19010, -1950)]
     stones = {'SM_PavingA': [], 'SM_PavingB': []}
     for lane in (-1, 0, 1):
         for x, y, yaw in along(way, 345):
-            if rng.random() < (.42 if x < 15300 else .16):
+            if rng.random() < (.42 if x < 15300 else .16 if x < 16600 else 0.):  # in the cleft nobody could climb out of the hole
                 continue
             a = math.radians(yaw)
             px, py = x - math.sin(a) * lane * 318 + R(-22, 22), y + math.cos(a) * lane * 318 + R(-22, 22)
-            z = max(g.ground(px, py) - 26, R(-30, -14))
+            z = max(g.ground(px, py) - 26, R(-30, -14)) + 68 * g.smooth(17750, 18900, px)
             name = rng.choice(sorted(stones))
             stones[name].append(transform(G[name], px, py, z, rot(R(-4, 4), R(-4, 4), yaw + R(-7, 7)), 1.))
     # What is left of the front wall on both sides of the opening: courses of ashlar running into the rock
@@ -951,21 +952,12 @@ def water_temple():
 
 
 def threshold():
-    """Our addition: a slab of night sky caught between the rock walls. Touching it is meant to start the boss cutscene."""
-    x, y = 17430, -1980
-    sky = b.put('Cube', 'StandingSky', 'Threshold', (x, y, 1500), (4, 1900, 3300), label='StandingSky', shadow=False)
-    sky.static_mesh_component.set_collision_enabled(ue.CollisionEnabled.NO_COLLISION)
-    for px, z, power, far in ((x - 330, 420, 34, 2600), (x - 260, 1500, 22, 2200)):
-        lamp = b.register(actors.spawn_actor_from_class(ue.PointLight, ue.Vector(px, y, z)), 'SkyGlow', 'Threshold')
-        c = lamp.point_light_component
-        c.set_mobility(ue.ComponentMobility.MOVABLE)
-        c.set_editor_property('intensity_units', ue.LightUnits.CANDELAS)
-        c.set_intensity(power)
-        c.set_light_color(ue.LinearColor(.22, .66, 1, 1))
-        c.set_attenuation_radius(far)
-        c.set_source_radius(160)
-        c.set_editor_property('specular_scale', 0.)
-        c.set_editor_property('volumetric_scattering_intensity', 2.2)
+    """A doorway across the cleft, filled with blue mist. Whoever passes it makes the mist go out; the road behind it belongs to the same place."""
+    kept = b.TAG, b.MAP, b.MATS
+    import build_gate  # it sets these for levels of its own
+    b.TAG, b.MAP, b.MATS = kept
+    x, y = cm.GATE_AT
+    build_gate.blue(G, M['GateStone'], x, y)
     # Drops that have let go of the river and drift towards it
     t = []
     for _ in range(260):

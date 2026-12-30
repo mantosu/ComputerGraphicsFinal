@@ -1,6 +1,6 @@
 """Makes the way to the Ancestor Spirit walkable, and builds L_SiofraJourney, the map that is played. Run inside Unreal Editor 5.6.
 
-Brings in the clips of the visitor (visitor_rig.py loops) and the sounds (journey_sound.py); then goes through the three levels one walks in and settles
+Brings in the clips of the visitor (visitor_rig.py loops), the sounds (journey_sound.py) and what lies over the picture (screen_art.py); then goes through the three levels one walks in and settles
 what stops a foot and what does not. Run it again after one of these levels was built anew. What happens on the way is in Source/Siofra.
 """
 import glob
@@ -16,7 +16,7 @@ import import_stag as i  # noqa: E402
 HOME, MAP = '/Game/Journey', '/Game/Maps/L_SiofraJourney'
 WALKED = ('L_SiofraSlice', 'L_SiofraAncestorRoad', 'L_SiofraAncestorGate')
 SOLID = ('SM_Near_', 'SM_GroundFar', 'SM_Cleft', 'SM_Column', 'SM_Plinth', 'SM_Lintel', 'SM_Drum', 'SM_Block', 'SM_Ashlar', 'SM_Paving', 'SM_Brazier',
-         'SM_Way', 'SM_SkullHorns', 'SM_GateCave', 'SM_Marsh', 'SM_Tooth', 'rock_moss_set_01', 'rock_moss_set_02', 'boulder_01')
+         'SM_Way', 'SM_GateCave', 'SM_GateArch', 'SM_GateRoot', 'SM_GreatArch', 'SM_FirePillar', 'SM_Marsh', 'SM_Tooth', 'rock_moss_set_01', 'rock_moss_set_02', 'boulder_01')
 GROUND = ('SM_Near_', 'SM_GroundFar', 'SM_Cleft', 'SM_Way', 'SM_Marsh', 'SM_Paving')  # what one stands on, however flat it is
 SMALL = 45.  # cm; what else is lower than that one steps over
 assets, tools = ue.EditorAssetLibrary, ue.AssetToolsHelpers.get_asset_tools()
@@ -40,8 +40,23 @@ def sounds():
     ue.log('SIOFRA sounds: %d' % len(assets.list_assets(HOME + '/Sounds')))
 
 
+def screen():
+    """The strip and the ring of screen_art.py."""
+    for path in sorted(glob.glob(ROOT + 'SourceAssets/generated/screen/*.tga')):
+        name = os.path.splitext(os.path.basename(path))[0]
+        i.bring(path, HOME + '/Screen', name)
+        t = ue.load_asset(HOME + '/Screen/' + name)
+        for k, v in dict(srgb=True, compression_settings=ue.TextureCompressionSettings.TC_EDITOR_ICON, lod_group=ue.TextureGroup.TEXTUREGROUP_UI,
+                         virtual_texture_streaming=False, never_stream=True).items():
+            t.set_editor_property(k, v)
+        assets.save_loaded_asset(t, False)
+        ue.log('SIOFRA for the screen: %s, %d x %d' % (name, t.blueprint_get_size_x(), t.blueprint_get_size_y()))
+
+
 def stops(actor, part, mesh):
     """Whether one cannot walk through it."""
+    if actor.get_actor_label().startswith('Walk'):
+        return True  # unseen() in build_court.py
     if not mesh.get_name().startswith(SOLID):
         return False  # plants, water, sky, fire, what floats in the air, and the walls far off
     if isinstance(part, ue.InstancedStaticMeshComponent):
@@ -103,6 +118,7 @@ def stage():
 if __name__ == '__main__':
     visitor()
     sounds()
+    screen()
     seen = set()
     for one in WALKED:
         settle(one, seen)

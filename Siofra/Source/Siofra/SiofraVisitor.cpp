@@ -18,9 +18,9 @@
 namespace
 {
 	constexpr float Tall = 88.f;        // half the height of the capsule
-	constexpr float Slow = 145.f;       // cm a second
-	constexpr float Fast = 215.f;
-	constexpr float Calf = 42.f;        // cm above the sole, just below the knee; in deeper water one cannot hurry
+	constexpr float Slow = 145.f;       // cm a second, walking
+	constexpr float Fast = USiofraVisitorAnim::RunPace;
+	constexpr float Calf = 42.f;        // cm above the sole, just below the knee; in deeper water one cannot run
 	constexpr float DegreesPerCount = 2.f;  // the mouse; counts already carry the engine's own factor of .07
 	constexpr float StickDegrees = 130.f;   // a second
 }
@@ -103,7 +103,7 @@ void ASiofraVisitor::ClimbSoftly(float DeltaSeconds, FVector OldLocation, FVecto
 	GetMesh()->SetRelativeLocation(FVector(0., 0., -Tall - 2.) + GetActorRotation().UnrotateVector(StepLag));
 }
 
-void ASiofraVisitor::Dress(USkeletalMesh* Body, UMaterialInterface* Cloak, UMaterialInterface* Legs, UAnimSequence* Idle, UAnimSequence* Walk, UAnimSequence* Quick)
+void ASiofraVisitor::Dress(USkeletalMesh* Body, UMaterialInterface* Cloak, UMaterialInterface* Legs, const FSiofraGaits& Gaits)
 {
 	USkeletalMeshComponent* C = GetMesh();
 	C->SetSkeletalMesh(Body);
@@ -112,7 +112,7 @@ void ASiofraVisitor::Dress(USkeletalMesh* Body, UMaterialInterface* Cloak, UMate
 	C->SetAnimInstanceClass(USiofraVisitorAnim::StaticClass());
 	if (USiofraVisitorAnim* A = Cast<USiofraVisitorAnim>(C->GetAnimInstance()))
 	{
-		A->Dress(Idle, Walk, Quick);
+		A->Dress(Gaits);
 	}
 }
 
@@ -130,7 +130,8 @@ bool ASiofraVisitor::FloorAt(const FVector& Place, float& Height) const
 
 bool ASiofraVisitor::MayStandAt(const FVector& Place) const
 {
-	if (Place.X < Ground.Low.X || Place.Y < Ground.Low.Y || Place.X > Ground.High.X || Place.Y > Ground.High.Y)
+	const FVector2D Spot(Place);
+	if (Spot.X > Ground.Shut || !Ground.Fields.ContainsByPredicate([&Spot](const FBox2D& Field) { return Field.IsInsideOrOn(Spot); }))
 	{
 		return false;
 	}
@@ -148,7 +149,7 @@ bool ASiofraVisitor::StandAt(const FVector& Place, float Yaw)
 	StepLag = FVector::ZeroVector;
 	if (Controller)
 	{
-		Controller->SetControlRotation(FRotator(-6.f, Yaw, 0.f));
+		Controller->SetControlRotation(FRotator(-2.5f, Yaw, 0.f));
 	}
 	// The camera does not fly over from the last place
 	Arm->bEnableCameraLag = Arm->bEnableCameraRotationLag = false;
@@ -193,11 +194,11 @@ void ASiofraVisitor::Look(const APlayerController& Player, float DeltaSeconds)
 void ASiofraVisitor::Move(const APlayerController& Player)
 {
 	FVector Way;
-	bool bQuick;
+	bool bRun;
 	if (GoTo)
 	{
 		Way = (*GoTo - GetActorLocation()).GetSafeNormal2D();
-		bQuick = true;
+		bRun = !bStroll;
 	}
 	else
 	{
@@ -205,10 +206,14 @@ void ASiofraVisitor::Move(const APlayerController& Player)
 		const float Ahead = Down(EKeys::W) + Down(EKeys::Up) - Down(EKeys::S) - Down(EKeys::Down) + Player.GetInputAnalogKeyState(EKeys::Gamepad_LeftY);
 		const float Aside = Down(EKeys::D) + Down(EKeys::Right) - Down(EKeys::A) - Down(EKeys::Left) + Player.GetInputAnalogKeyState(EKeys::Gamepad_LeftX);
 		Way = FRotator(0.f, Controller->GetControlRotation().Yaw, 0.f).RotateVector(FVector(Ahead, Aside, 0.f)).GetClampedToMaxSize(1.f);
-		bQuick = Player.IsInputKeyDown(EKeys::LeftShift) || Player.IsInputKeyDown(EKeys::Gamepad_LeftShoulder);
+		bRun = Player.IsInputKeyDown(EKeys::LeftShift) || Player.IsInputKeyDown(EKeys::Gamepad_FaceButton_Right) || Player.IsInputKeyDown(EKeys::Gamepad_LeftShoulder);
 	}
 	bWading = Depth() > (bWading ? Calf - 6.f : Calf);  // the bottom is uneven; without the difference the pace would flicker there
-	GetCharacterMovement()->MaxWalkSpeed = bQuick && !bWading ? Fast : Slow;
+	bRun &= !bWading;
+	UCharacterMovementComponent* Legs = GetCharacterMovement();
+	Legs->MaxWalkSpeed = bRun ? Fast : Slow;
+	Legs->MaxAcceleration = bRun ? 1100.f : 420.f;
+	Legs->RotationRate.Yaw = bRun ? 460.f : 300.f;
 	if (Way.IsNearlyZero())
 	{
 		return;
@@ -271,6 +276,6 @@ void ASiofraVisitor::HearSteps()
 		Pick = (Pick + 1) % Sounds.Num();
 	}
 	LastSound = Pick;
-	const float Loud = FMath::GetMappedRangeValueClamped(FVector2f(60.f, Fast), FVector2f(.7f, 1.f), static_cast<float>(GetVelocity().Size2D()));
+	const float Loud = FMath::GetMappedRangeValueClamped(FVector2f(60.f, Fast), FVector2f(.62f, 1.f), static_cast<float>(GetVelocity().Size2D()));
 	UGameplayStatics::PlaySound2D(this, Sounds[Pick], Loud * FMath::FRandRange(.85f, 1.f), FMath::FRandRange(.95f, 1.05f));
 }

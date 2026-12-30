@@ -27,7 +27,7 @@ OUT, HOME = os.path.join(HERE, '..', 'Saved', 'Visitor'), os.path.join(HERE, '..
 FPS, SUB, WARM = cue.FPS, 10, 45
 ROWS = np.array((112., 96., 79., 62., 45., 28.))  # heights of the points of the cloak; the first ones sit on the shoulders' bone
 AROUND = 16
-LOOPS = dict(Idle=(None, 0.), Stroll=(66., 110.), Hurry=(100., 200.))  # cm a step, cm a second; SiofraVisitorAnim.h counts on these
+LOOPS = dict(Idle=(None, 0.), Stroll=(66., 110.), Hurry=(100., 200.), Run=(138., 435.))  # cm a step, cm a second; SiofraVisitorAnim.h counts on these
 step, noise = sa.step, cm.noise
 BODY = ('pelvis', 'spine_05', 'head', 'thigh_l', 'calf_l', 'foot_l', 'ball_l', 'thigh_r', 'calf_r', 'foot_r', 'ball_r')
 JOINTS = BODY + tuple('cloak_%d_%02d' % (k, a) for k in range(1, len(ROWS)) for a in range(AROUND))
@@ -61,17 +61,31 @@ class Walker:
             root[:, 2] = 0
             place = place - root[:, None]
             away = r.FLIP @ r.turns(f[..., 3:]) @ r.FLIP @ self.rest_t.transpose(0, 2, 1)  # how far each bone is turned from its rest
-            if name == 'Walk':
+            if name in ('Walk', 'Run'):
                 foot = place[:-1, self.bones.index('foot_l'), 1] - place[:-1, self.bones.index('foot_r'), 1]
                 rounds = 1 + np.abs(np.fft.rfft(foot)[1:6]).argmax()  # how often the gait repeats in the clip
-                n = (len(place) - 1) // rounds
-                place, away = place[:n + 1], away[:n + 1]
-                self.cycle = np.linalg.norm(root[n] - root[0])
-                self.clips['Hurry'] = self.shorter(place, away, 2 * LOOPS['Hurry'][0] / self.cycle) + (c['seconds'],)
-                place, away = self.shorter(place, away, 2 * cue.STRIDE / self.cycle)
+                n, a = (len(place) - 1) // rounds, 0
+                if name == 'Run':  # its rounds differ; the one that ends most as it began, and what is left of the gap spread over all of it
+                    gap, a, n = min((np.linalg.norm(place[k + m] - place[k], axis=-1).mean(), k, m) for m in range(n - 2, n + 4) for k in range(len(place) - m))
+                    place[a:a + n + 1] -= np.linspace(0, 1, n + 1)[:, None, None] * (place[a + n] - place[a])
+                place, away = place[a:a + n + 1], away[a:a + n + 1]
+                cycle = np.linalg.norm(root[a + n] - root[a])
+                if name == 'Run':
+                    away = np.concatenate([away[:-1], away[:1]])
+                    print('one round of the run: %.0f cm in %.2f s, frames %d to %d, it closes within %.1f cm' % (cycle, n * c['seconds'] / (len(root) - 1), a, a + n, gap))
+                    place, away = self.shorter(place, away, 2 * LOOPS['Run'][0] / cycle)
+                else:
+                    self.cycle = cycle
+                    self.clips['Hurry'] = self.shorter(place, away, 2 * LOOPS['Hurry'][0] / cycle) + (c['seconds'],)
+                    place, away = self.shorter(place, away, 2 * cue.STRIDE / cycle)
             self.clips[name] = place, away, c['seconds']
         foot = [self.clips['Walk'][0][:-1, self.bones.index('foot_' + s), 1] for s in 'lr']
         self.lands = [k.argmin() / len(k) for k in foot]  # the share of the cycle at which each foot is furthest ahead
+        if 'Run' in self.clips:  # who runs draws the foot back before it comes down
+            left = self.clips['Run'][0][:-1, self.bones.index('foot_l')]
+            ahead = left[:, 1].argmin()
+            low = np.roll(left[:, 2], -ahead) < left[:, 2].min() + 2.5
+            self.runs = ((ahead + low.argmax()) % len(left)) / len(left)
 
     def shorter(self, place, away, s):
         """The same gait with steps s times as long: what comes forward and what swings does so by that much less, and the knees follow."""
@@ -161,7 +175,7 @@ class Walker:
             p, q = self.at('Stand', u)
             p, q = self.stride(p.copy(), q.copy(), 8.5)
         else:
-            p, q = self.at(dict(Stroll='Walk').get(name, name), u + self.lands[0])
+            p, q = self.at(dict(Stroll='Walk').get(name, name), u + (self.runs if name == 'Run' else self.lands[0]))
             p, q = self.stride(p.copy(), q.copy(), 5.5)
         ids = [self.bones.index(n) for n in BODY]
         return q[:, ids], p[:, ids]
@@ -202,9 +216,77 @@ A = np.arange(AROUND) * 2 * np.pi / AROUND
 NET = np.stack([ring(np.full(AROUND, z), A) for z in ROWS])
 
 
-def cloak():
-    """(points, triangles, weights) of cloak, hood and the sword at the left side: the figure of dragon_mesh.wanderer(), hollow and cut off at the shins."""
-    cell, lo, hi = 1.15, np.array((-70., -48., 22.)), np.array((48., 48., 190.))
+def tube(way, wide, thick, across, kind, around=22, boxy=2.6):
+    """(points, triangles, uv) of something long. way: points of its middle; wide, thick: half its section at each of them; across: which way it is wide.
+    kind: what it is made of, see cloth() in build_ancestor.py."""
+    way, wide, thick = np.asarray(way, float), np.broadcast_to(wide, len(way)), np.broadcast_to(thick, len(way))
+    along = np.gradient(way, axis=0)
+    size = np.linalg.norm(along, axis=1, keepdims=True)
+    along = np.where(size > 1e-6, along / np.maximum(size, 1e-6), (way[-1] - way[0]) / np.linalg.norm(way[-1] - way[0]))  # two rings may lie in one plane
+    side = across - (along @ across)[:, None] * along
+    side /= np.linalg.norm(side, axis=1, keepdims=True)
+    up = np.cross(along, side)
+    a = np.arange(around + 1) * 2 * np.pi / around
+    c, s = np.cos(a), np.sin(a)
+    round_ = (np.abs(c) ** boxy + np.abs(s) ** boxy) ** (-1 / boxy)
+    p = way[:, None] + (wide[:, None] * c * round_)[..., None] * side[:, None] + (thick[:, None] * s * round_)[..., None] * up[:, None]
+    far = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(way, axis=0), axis=1))]) / 100
+    uv = np.stack(np.broadcast_arrays(10 + 2 * kind + .05 + .9 * a / (2 * np.pi), far[:, None] + .37 * kind), -1)
+    i, j = np.meshgrid(np.arange(len(way) - 1), np.arange(around), indexing='ij')
+    q = (i * (around + 1) + j).reshape(-1)
+    tri = np.concatenate([np.stack([q, q + 1, q + around + 2], 1), np.stack([q, q + around + 2, q + around + 1], 1)])
+    p = p.reshape(-1, 3)
+    c = p[tri] - p.mean(0)
+    if np.einsum('ij,ij->', c[:, 0], np.cross(c[:, 1], c[:, 2])) < 0:
+        tri = tri[:, ::-1]
+    return p, tri, uv.reshape(-1, 2)
+
+
+def sword():
+    """The sword at the left hip, in its scabbard, as (points, triangles, uv); x ahead, y to the right, z up. It is hidden in the cloak nowhere."""
+    top, end = np.array((6., -29.5, 92.)), np.array((-55., -36.5, 42.))
+    e = (end - top) / np.linalg.norm(end - top)
+    flat = np.array((0., 1., 0.))
+    flat -= flat @ e * e
+    flat /= np.linalg.norm(flat)
+    b = np.cross(flat, e)  # the way the blade is wide
+    long = np.linalg.norm(end - top)
+
+    def turned(rows, kind, **more):
+        """rows: (cm from the mouth of the scabbard, half width, half thickness)"""
+        s_, w_, t_ = np.array(rows, float).T
+        return tube(top + s_[:, None] * e, w_, t_, b, kind, **more)
+    n = np.linspace(0, 1, 40)
+    res = [turned(np.stack([1 + (long - 4) * n, 2.75 - .85 * n + .05 * np.sin(n * 41), 1.15 - .35 * n], 1), 0),
+           # mouth, band and tip of the scabbard: bronze with a raised rim
+           turned([(-.2, 0, 0), (-.2, 3.2, 1.6), (.5, 3.5, 1.85), (1.1, 3.2, 1.55), (6.2, 3.1, 1.5), (6.7, 3.4, 1.75), (7.3, 3.3, 1.7), (7.5, 2.5, 1.)], 1),
+           turned([(23., 2.2, .8), (23.1, 2.8, 1.45), (23.6, 3., 1.6), (24.2, 2.75, 1.4), (26., 2.75, 1.4), (26.6, 3., 1.6), (27.1, 2.8, 1.45), (27.2, 2.2, .8)], 1),
+           turned([(long - 15, 1.8, .7), (long - 14.9, 2.45, 1.25), (long - 14.3, 2.6, 1.4), (long - 13.6, 2.35, 1.2), (long - 4, 2.05, 1.05), (long - 1.5, 1.5, .95), (long, .9, .8),
+                   (long + 1.4, 1.05, 1.), (long + 2.4, .7, .7), (long + 2.8, 0, 0)], 1)]
+    # Guard: a bar across it whose ends bend a little towards the blade
+    g = np.linspace(-1, 1, 25)
+    res.append(tube(top + (-1.6 + 1.9 * g[:, None] ** 4) * e + 10.2 * g[:, None] * b, .80 + .45 * np.abs(g) ** 6 - .85 * (np.abs(g) > .97), .75 + .35 * np.abs(g) ** 6 - .7 * (np.abs(g) > .97), flat, 1))
+    # Grip, wound with leather, and pommel
+    h = np.linspace(-2.2, -14.6, 90)
+    belly = 1 + .16 * np.sin(np.clip((-h - 2.2) / 12.4, 0, 1) * np.pi)
+    wound = belly * (1 + .055 * np.sin(h * 2 * np.pi / 1.05))
+    res.append(turned(np.stack([h, 1.45 * wound, 1.1 * wound], 1)[::-1], 2, boxy=2.))
+    res.append(turned([(-19.4, 0, 0), (-19.3, .9, .8), (-18.7, 1.9, 1.3), (-17.2, 2.6, 1.6), (-15.8, 2.1, 1.4), (-15., 1.3, 1.1), (-14.6, 1.5, 1.25), (-14.1, 1.2, 1.)], 1, boxy=2.))
+    # Two straps carry it; they go up into the folds
+    u = np.linspace(0, 1, 14)[:, None]
+    for s_, to in ((4., (4., -21., 109.)), (25., (-7., -20., 108.))):
+        at = top + s_ * e
+        way = at * (1 - u) + np.array(to) * u - np.array((0, 1.6, 1.8)) * np.sin(u * np.pi)
+        res.append(tube(way, 1.25, .28, e, 2, 12))
+    first = np.cumsum([0] + [len(k[0]) for k in res])
+    return np.vstack([k[0] for k in res]), np.vstack([k[1] + i for k, i in zip(res, first)]), np.vstack([k[2] for k in res])
+
+
+def cloak(arm=None, cell=1.15):
+    """(points, triangles, weights, uv) of cloak, hood and the sword at the left side: the figure of dragon_mesh.wanderer(), hollow and cut off at the shins.
+    arm: shoulder, elbow and wrist of a right arm that is held out (x ahead, y to the right); the cloth hangs from it as a sleeve. Then there are two more
+    columns of weights, for upper arm and forearm."""
+    lo, hi = np.array((-70., -48., 22.)), np.array((48. if arm is None else 66., 48., 190.))
     x, y, z = np.meshgrid(*(np.arange(lo[k], hi[k], cell) for k in range(3)), indexing='ij')
     p = np.stack([x, y, z], -1)
 
@@ -229,35 +311,60 @@ def cloak():
     d = cm.melt(d, egg((-3, 0, 152), (16, 17, 14)) + 1.2 * noise(x / 7., y / 7., z / 4.), 9)
     d = cm.melt(d, egg((-1, 0, 167), (15, 13.5, 16)), 9)
     d = cm.melt(d, rod((-6, 0, 178), (-22, 0, 163), 8, 3), 9)
-    sword = np.minimum.reduce([rod((6, -27, 92), (-52, -33, 44), 1.8, 1.5), rod((14, -26, 99), (6, -27, 92), 1.5, 1.8), rod((3, -22, 94), (9, -32, 90), 1.4, 1.4)])
-    parts = []
-    for f, stiff in ((d, False), (sword, True)):
-        q, tri = sa.surface(f, lo)
-        q = sa.smooth(lo + (q - lo) * (cell / sa.CELL), tri, 1)  # surface() counts in cells of its own size
-        w = np.zeros((len(q), len(JOINTS)))
-        fx, y1, z1 = q[:, 0], q[:, 1], q[:, 2]
-        if stiff:
-            w[:, 0] = 1
-        else:
-            low = step(110, 0, z1)
-            u = (np.arctan2(y1 / 1.12, (fx + 9 * low * low) / .84) % (2 * np.pi)) / (2 * np.pi) * AROUND
-            i, fu = u.astype(int), u % 1
-            k = np.clip(np.searchsorted(-ROWS, -z1) - 1, 0, len(ROWS) - 2)
-            fk = np.clip((ROWS[k] - z1) / (ROWS[k] - ROWS[k + 1]), 0, 1)
-            every = np.arange(len(q))
-            for row, share in ((k, 1 - fk), (k + 1, fk)):
-                for a, part in ((i, 1 - fu), (i + 1, fu)):
-                    np.add.at(w, (every, np.where(row == 0, 1, len(BODY) + (row - 1) * AROUND + a % AROUND)), share * part)
-            up = step(144, 160, z1)
-            w *= 1 - up[:, None]
-            w[:, 2] += up
-        parts.append((np.stack([-q[:, 1], -q[:, 0], q[:, 2]], 1), tri, w))
-    p = np.vstack([k[0] for k in parts])
-    tri = np.vstack([parts[0][1], parts[1][1] + len(parts[0][0])])
-    c = p[tri]
-    if np.einsum('ij,ij->', c[:, 0], np.cross(c[:, 1], c[:, 2])) < 0:
+    if arm is not None:
+        body, d = d, cm.melt(d, sleeve(p, rod, *arm), 9)
+    q, tri = sa.surface(d, lo)
+    q = sa.smooth(lo + (q - lo) * (cell / sa.CELL), tri, 1)  # surface() counts in cells of its own size
+    w = np.zeros((len(q), len(JOINTS)))
+    fx, y1, z1 = q[:, 0], q[:, 1], q[:, 2]
+    low = step(110, 0, z1)
+    u = (np.arctan2(y1 / 1.12, (fx + 9 * low * low) / .84) % (2 * np.pi)) / (2 * np.pi) * AROUND
+    i, fu = u.astype(int), u % 1
+    k = np.clip(np.searchsorted(-ROWS, -z1) - 1, 0, len(ROWS) - 2)
+    fk = np.clip((ROWS[k] - z1) / (ROWS[k] - ROWS[k + 1]), 0, 1)
+    every = np.arange(len(q))
+    for row, share in ((k, 1 - fk), (k + 1, fk)):
+        for a, part in ((i, 1 - fu), (i + 1, fu)):
+            np.add.at(w, (every, np.where(row == 0, 1, len(BODY) + (row - 1) * AROUND + a % AROUND)), share * part)
+    up = step(144, 160, z1)
+    w *= 1 - up[:, None]
+    w[:, 2] += up
+    if np.einsum('ij,ij->', q[tri[:, 0]], np.cross(q[tri[:, 1]], q[tri[:, 2]])) < 0:
         tri = tri[:, ::-1]
-    return p, tri, np.vstack([k[2] for k in parts])
+    uv = np.stack([np.arctan2(-y1, -fx) / np.pi, z1 / 100], 1)
+    if arm is not None:
+        s_, e_, w_ = (np.array(v, float) for v in arm)
+        at = np.clip((q - lo) / cell, 0, np.array(body.shape) - 1.001)
+        cut = at - at.astype(int)
+        off = sum(body[tuple((at.astype(int) + c).T)] * np.prod(np.where(c, cut, 1 - cut), axis=1) for c in np.array([(a, b, c) for a in (0, 1) for b in (0, 1) for c in (0, 1)]))
+        own = step(1., 12., off) * step(4., 16., q[:, 0])  # how much it is sleeve and no longer cloak
+        dirs = [(w_ - e_) / np.linalg.norm(w_ - e_), (e_ - s_) / np.linalg.norm(e_ - s_)]
+        past = (q - e_) @ ((dirs[0] + dirs[1]) / np.linalg.norm(dirs[0] + dirs[1]))  # beyond the elbow
+        fore = step(-6., 6., past)
+        w = np.hstack([w * (1 - own[:, None]), (own * (1 - fore))[:, None], (own * fore)[:, None]])
+        uv = uv * (1 - own[:, None]) + own[:, None] * np.stack([(q[:, 2] + .6 * q[:, 1]) / 80., 1.25 + past / 100], 1)
+    sq, stri, suv = sword()
+    hangs = np.zeros((len(sq), w.shape[1]))
+    hangs[:, 0] = 1
+    p = np.vstack([q, sq])
+    return np.stack([-p[:, 1], -p[:, 0], p[:, 2]], 1), np.vstack([tri, stri + len(q)]), np.vstack([w, hangs]), np.vstack([uv, suv])
+
+
+def sleeve(p, rod, s, e, w):
+    """How far the points p are from the cloth over an arm: tight on top of it, hanging in folds under it, open at the wrist."""
+    s, e, w = (np.array(v, float) for v in (s, e, w))
+    ahead = (w - e) / np.linalg.norm(w - e)
+    x, y, z = p[..., 0], p[..., 1], p[..., 2]
+    u = (p - w) @ ahead  # cm before the wrist; behind it below 0
+    d = np.minimum(rod(s, e, 11., 8.2), rod(e, w, 8.2, 5.4))
+    d = cm.melt(d, rod(s - (0, 0, 13), e - (0, 0, 9.5), 9., 6.4), 9)     # what hangs from it, deepest at the elbow
+    d = cm.melt(d, rod(e - (0, 0, 9.5), w - (0, 0, 2.6), 6.4, 4.4), 8)
+    low = step(5., -14., z - (e[2] + (x - e[0]) * (w[2] - e[2]) / (w[0] - e[0])))  # 1 in what hangs
+    wild = noise(x / 11., y / 11., z / 11.)
+    d = d + (.30 + 1.05 * low) * np.sin(u * .78 + 1.9 * low + 2.6 * wild + .10 * y) + .8 * noise(x / 6., y / 6., z / 9. + 3) + .35 * noise(x / 2.7, y / 3.5, z / 3.5)
+    hem = u + 2.2 - .9 * noise(y / 5., z / 5., 2.) + .10 * (w[2] - z)
+    d = d * .85
+    return np.maximum.reduce([d, hem, -np.maximum(d + 1.35, -14. - u)])  # as thick everywhere, and hollow at the wrist
 
 
 def swing(turn, place, rest, pace):
@@ -281,7 +388,7 @@ def swing(turn, place, rest, pace):
             force += 11. * (np.array((0, pace[f], 0)) * .10 - v)            # the air, which comes from ahead, and wool rubbing on wool
             force[..., 1] += .6 * slow[f]                                   # when they stop, the cloth goes on
             force += 60. * (NET + (sag - NET[0]) - x)                       # heavy cloth keeps its folds
-            v = v * np.minimum(1, 170. / np.maximum(np.linalg.norm(v, axis=2), 1e-6))[..., None]
+            v = v * np.minimum(1, max(170., .75 * pace[f]) / np.maximum(np.linalg.norm(v, axis=2), 1e-6))[..., None]
             old, x = x, x + (v + force * dt) * dt
             x[0] = sag
             bones = place[f] * (1 - u) + place[g] * u
@@ -309,8 +416,9 @@ def swing(turn, place, rest, pace):
 
 
 # ---------------------------------------------------------------- the file
-def glb(path, parts, rest, clips):
-    """parts: (material, points, triangles, uv, weights over JOINTS); clips: {name: (turns, places) of JOINTS}. All bones hang on one root."""
+def glb(path, parts, rest, clips, joints=JOINTS):
+    """parts: (material, points, triangles, uv, weights over the joints), uv with two columns for every set; clips: {name: (turns, places) of the joints}.
+    All bones hang on one root."""
     blob, views, acc = bytearray(), [], []
 
     def add(a, wide, target=None, **more):
@@ -327,20 +435,20 @@ def glb(path, parts, rest, clips):
         p = (pos @ r.G.T / 100).astype('f4')
         prims.append(dict(material=n, indices=add(np.ascontiguousarray(tri).reshape(-1).astype('u4'), 'SCALAR', 34963), attributes=dict(
             POSITION=add(p, 'VEC3', 34962, min=p.min(0).tolist(), max=p.max(0).tolist()), NORMAL=add((sl.normals(pos, tri) @ r.G.T).astype('f4'), 'VEC3', 34962),
-            TEXCOORD_0=add(uv.astype('f4'), 'VEC2', 34962), JOINTS_0=add(np.where(share > 0, top + 1, 0).astype('u2'), 'VEC4', 34962), WEIGHTS_0=add(share.astype('f4'), 'VEC4', 34962))))
+            **{'TEXCOORD_%d' % j: add(np.ascontiguousarray(uv[:, 2 * j:2 * j + 2]).astype('f4'), 'VEC2', 34962) for j in range(uv.shape[1] // 2)}, JOINTS_0=add(np.where(share > 0, top + 1, 0).astype('u2'), 'VEC4', 34962), WEIGHTS_0=add(share.astype('f4'), 'VEC4', 34962))))
     at = rest @ r.G.T / 100
-    nodes = [dict(name='SK_Visitor', mesh=0, skin=0), dict(name='Root', children=list(range(2, len(JOINTS) + 2)))]
-    nodes += [dict(name=n, translation=at[i].tolist()) for i, n in enumerate(JOINTS)]
-    bind = np.tile(np.eye(4), (len(JOINTS) + 1, 1, 1))
+    nodes = [dict(name='SK_Visitor', mesh=0, skin=0), dict(name='Root', children=list(range(2, len(joints) + 2)))]
+    nodes += [dict(name=n, translation=at[i].tolist()) for i, n in enumerate(joints)]
+    bind = np.tile(np.eye(4), (len(joints) + 1, 1, 1))
     bind[1:, 3, :3] = -at  # by columns
-    skin = dict(joints=list(range(1, len(JOINTS) + 2)), skeleton=1, inverseBindMatrices=add(bind.reshape(-1, 16).astype('f4'), 'MAT4'))
+    skin = dict(joints=list(range(1, len(joints) + 2)), skeleton=1, inverseBindMatrices=add(bind.reshape(-1, 16).astype('f4'), 'MAT4'))
     films = []
     for name, (turn, place) in clips.items():
         clock = (np.arange(len(turn)) / FPS).astype('f4')
         clock = add(clock, 'SCALAR', min=[0.], max=[float(clock[-1])])
         samplers, channels = [], []
-        for i in range(len(JOINTS)):
-            for what, data, wide in (('rotation', r.quats(r.G @ turn[:, i] @ r.G.T) if i < len(BODY) else None, 'VEC4'), ('translation', place[:, i] @ r.G.T / 100, 'VEC3')):
+        for i in range(len(joints)):
+            for what, data, wide in (('rotation', None if joints[i].startswith('cloak_') else r.quats(r.G @ turn[:, i] @ r.G.T), 'VEC4'), ('translation', place[:, i] @ r.G.T / 100, 'VEC3')):
                 if data is not None:
                     samplers.append(dict(input=clock, output=add(data.astype('f4'), wide), interpolation='LINEAR'))
                     channels.append(dict(sampler=len(samplers) - 1, target=dict(node=i + 2, path=what)))
@@ -354,16 +462,15 @@ def glb(path, parts, rest, clips):
         f.write(struct.pack('<4sII', b'glTF', 2, 28 + len(head) + len(blob)))
         f.write(struct.pack('<I4s', len(head), b'JSON') + head)
         f.write(struct.pack('<I4s', len(blob), b'BIN\0') + blob)
-    print('%s: %s triangles, %d bones, %d clips, %.1f MB' % (os.path.basename(path), [len(k[2]) for k in parts], len(JOINTS) + 1, len(films), len(blob) / 1e6))
+    print('%s: %s triangles, %d bones, %d clips, %.1f MB' % (os.path.basename(path), [len(k[2]) for k in parts], len(joints) + 1, len(films), len(blob) / 1e6))
 
 
 def figure(who):
     """(what glb() wants as parts, where the bones are at rest)"""
     rest = np.vstack([who.rest_p[[who.bones.index(n) for n in BODY]], NET[1:].reshape(-1, 3)])
-    cp, ct, cw = cloak()
+    cp, ct, cw, uv = cloak()
     lp, lt, lw = who.legs()
-    angle = np.arctan2(cp[:, 0], cp[:, 1])
-    return [('Cloak', cp, ct, np.stack([angle / np.pi, cp[:, 2] / 100], 1), cw),
+    return [('Cloak', cp, ct, uv, cw),
             ('Legs', lp, lt, np.stack([lp[:, 0] / 100, lp[:, 2] / 100], 1), np.hstack([lw, np.zeros((len(lw), len(JOINTS) - len(BODY)))]))], rest
 
 

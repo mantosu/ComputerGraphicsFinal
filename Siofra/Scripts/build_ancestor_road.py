@@ -1,8 +1,10 @@
 """Build L_SiofraAncestorRoad and L_SiofraAncestorGate: the way to the Ancestor Spirit. Run inside Unreal Editor 5.6.
 
-Road   a paved road between columns under a violet sky, and at its end the skull with antlers that burns blue (0 to 9 s of the recording)
+Road   the square behind the blue gate and the stairs (build_court.py), and above them a paved road between columns under a violet sky; at its end lie the
+       remains of an Ancestor Spirit, black antlers and a blue fire (0 to 9 s of the recording, and Saved/DeerRef/er_antlers.png)
 Gate   a cave whose narrow place is filled with golden mist (12 to 18 s of it)
-Both after Saved/DeerRef/siofra_open_wide.png. Needs cg_mesh.py, make_slice_meshes.py and the materials of build_slice.py; the tools are those of build_ancestor.py.
+Both after Saved/DeerRef/siofra_open_wide.png. Needs cg_mesh.py, court_mesh.py, make_slice_meshes.py and the materials of build_slice.py; the tools are those
+of build_ancestor.py.
 """
 import math
 import random
@@ -13,75 +15,26 @@ import unreal as ue
 sys.path.insert(0, ue.Paths.convert_relative_path_to_full(ue.Paths.project_dir()) + 'Scripts')
 import ancestor_cue as cue  # noqa: E402
 import build_ancestor as k  # noqa: E402
+import build_court as court  # noqa: E402
+import build_fire  # noqa: E402
+import build_gate  # noqa: E402
+import cleft_mesh as cleft  # noqa: E402
+import way_shape as ws  # noqa: E402
 
 b, s, t, mm, V, rot, actors = k.b, k.s, k.t, k.mm, k.V, k.rot, k.actors
 node, custom, out, finish, sample = k.node, k.custom, k.out, k.finish, k.sample
-noise = s.g.noise
+noise, smooth, rise, ground, SKULL_X = s.g.noise, ws.smooth, ws.rise, court.ground, ws.SKULL_X
 FPS = cue.FPS
 VIOLET = (.050, .046, .165)
 GOLD = (1., .58, .17)
-
-
-def smooth(a, z, x):
-    u = min(1., max(0., (x - a) / (z - a)))
-    return u * u * (3 - 2 * u)
 
 
 # ---------------------------------------------------------------- materials of the road
 def night():
     """The sky of the river, more violet and lighter towards the edge of the world, as over the road in the game."""
     m = b.new_material('M_RoadSky', unlit=True, two_sided=True)
-    out(custom(m, k.NOISE + """
-float3 d=-normalize(V);
-float up=saturate(d.z);
-float w=f.fbm(d*5.);
-float cloud=smoothstep(.40,.80,f.fbm(d*3.1+w*.9+.55*(f.fbm(d*11.+2.)-.5)));
-cloud*=smoothstep(.04,.17,length(d-float3(.837,.385,.387)));  // a round cloud stood there and looked like a mistake
-float veil_=smoothstep(.35,.75,f.fbm(float3(d.xy*5.,d.z*2.4)+w*.7+4.));
-float3 col=lerp(float3(.092,.082,.300),float3(.010,.012,.050),smoothstep(-.02,.52,up));
-col+=cloud*lerp(float3(.085,.050,.27),float3(.03,.13,.30),smoothstep(.35,.65,f.fbm(d*4.+3.)))*lerp(.30,.85,up);
-col*=lerp(.72,1.25,veil_);
-for(int i=0;i<4;i++){
-  float s_=70.+i*66.;
-  float3 p=d*s_,c=floor(p);
-  float3 o=float3(f.h(c+.13),f.h(c+17.3),f.h(c+31.7))*.6+.2;
-  float keep=step(.900,f.h(c+53.1));
-  float r=length(frac(p)-o)/s_*1150.;
-  col+=keep*exp(-r*r*1.6)*lerp(float3(.55,.7,1.),float3(1.,.88,.80),f.h(c+71.9))*(.10+3.8*pow(f.h(c+97.3),10.));
-}
-return col;""", {'V': node(m, 'CameraVectorWS')}), 'MP_EMISSIVE_COLOR')
+    out(custom(m, s.ROAD_SKY, {'V': node(m, 'CameraVectorWS')}), 'MP_EMISSIVE_COLOR')
     return finish(m)
-
-
-def skull_bone():
-    """Bone and antler in one: uv is (light, groove), and light is below zero on the skull. Black antlers; light seeps out of the skull."""
-    m = b.new_material('M_SkullHorns', two_sided=True)
-    m.set_editor_property('used_with_nanite', True)
-    pins = {'U': node(m, 'TextureCoordinate'), 'P': node(m, 'WorldPosition'), 'O': node(m, 'ObjectPositionWS'), 'T': node(m, 'Time'), 'Lit': k.now(m, 'Lit')}
-    code = k.NOISE + 'float3 q=P-O; float bone=step(U.x,-.5), dent=saturate(U.y);\n'
-    out(custom(m, code + """
-float age=f.fbm(q*.07), fine=f.fbm(q*.31);
-float3 horn=lerp(float3(.006,.008,.009),float3(.030,.036,.036),smoothstep(.35,.7,age*.5+fine*.5))*(1.-.8*dent);
-float3 skull=lerp(float3(.09,.10,.085),float3(.36,.37,.31),smoothstep(.3,.7,age*.4+fine*.6))*(1.-.6*dent);
-return lerp(horn,skull,bone);""", pins), 'MP_BASE_COLOR')
-    out(node(m, 'Constant', r=.7), 'MP_ROUGHNESS')
-    out(custom(m, code + """
-float vein=smoothstep(.53,.66,f.fbm(q*.10+float3(0,0,-T*.12)));
-float up=smoothstep(.72,1.,U.x);
-float e=lerp(up*up*.45*f.fbm(q*.2+T*.2)+.25*vein*smoothstep(.0,.35,.35-U.x),.02+.24*vein*(1.-.6*dent),bone);
-return float3(.10,.72,.86)*e*(.7+3.*Lit);""", pins), 'MP_EMISSIVE_COLOR')
-    return finish(m)
-
-
-SKULL_FIRE = (460., 520., 520.)
-BLUE = """
-float z=q.z/box.z*.5+.5, side=length(q.xy*float2(1.,.82))/box.x;
-float3 p=float3(q.xy/40.,q.z/84.); p.z-=T*1.15;
-float n=f.fbm(p+f.n(p*.55+float3(0,0,T*.4))*1.3);
-float body=smoothstep(.98,.10,side+.55*z)*smoothstep(0.,.16,z)*smoothstep(1.,.45,z);
-k=saturate((n-.47+.15*body+.12*Lit)*5.2)*body*(1.1+1.4*Lit);
-c=lerp(float3(.006,.120,.170),float3(.13,.52,.58),saturate(k*1.25-.25))*(.9+2.9*Lit*Lit);
-"""
 
 
 def road_materials():
@@ -90,29 +43,46 @@ def road_materials():
     m['Stone'] = ue.load_asset(k.SLICE_MATS + 'MI_Stone')
     m['Flag'] = s.instance('MI_RoadFlag', ue.load_asset(k.SLICE_MATS + 'M_Surface_MASKS'), {
         'Diffuse': stone, 'Normal': s.tex('marble_rock_01_nor_dx'), 'Rough': s.tex('marble_rock_01_Rough')},
-        dict(Tiling=.36, Desat=.6, Moss=.42, Bright=.80), (.86, .88, 1.))
-    m.update(Sky=night(), Skull=skull_bone(), Fire=k.veil('M_SkullFire', SKULL_FIRE, BLUE, 150., .25), Mote=ue.load_asset(k.SLICE_MATS + 'M_Mote'))
+        dict(Tiling=.36, Desat=.6, Moss=.42, Bright=.60), (.88, .88, .97))
+    m.update(court.materials(), Sky=night(), Fire=build_fire.blue(lambda m: k.now(m, 'Lit')))
+    for name, asset in dict(Mote='M_Mote', CleftRock='M_CleftRock', FarRock='M_FarRock', Water='M_RiverWater', rock_moss_set_02='MI_rock_moss_set_02').items():
+        m[name] = ue.load_asset(k.SLICE_MATS + asset)
+    missing = [name for name, asset in m.items() if not asset]
+    if missing:
+        raise RuntimeError('missing materials: %s' % missing)
     return m
 
 
+def mountains():
+    """They stand round square and road and leave them open to the water behind the remains. The levels of the bank and of the road are shown together,
+    this one at ROAD_AT; so what is given in the river's coordinates is moved back by that."""
+    x0, y0, z0 = cleft.ROAD_AT
+    for name, sunk in (('SM_CleftR2', 0), ('SM_CleftL2', 0), ('SM_CleftRidge', 750)):  # behind the remains there is mostly sky
+        a = shell(name, 'CleftRock', 'Mountains')
+        a.set_actor_location(V(-x0, -y0, -z0 - sunk), False, False)
+        a.static_mesh_component.set_cast_shadow(False)  # else the road lay in their shade
+    fallen = {m: [] for m in s.S['rock_moss_set_01']}
+    for side in 'RL':
+        begins = cleft.opens(side) + 60
+        for x, y, nx, ny, past in cleft.outline(side, 130):
+            if past < begins or x - x0 > 4700:
+                continue
+            for _ in range(3):
+                d = 30 + 760 * k.rng.random() ** 2.4
+                px, py, size = x - x0 + nx * d + k.R(-80, 80), y - y0 + ny * d + k.R(-80, 80), (.30 + 2.1 * k.rng.random() ** 2.2) * (1 - .6 * d / 800)
+                if abs(py) < (800 if px > ws.WALL_X else 560):
+                    continue
+                m = k.rng.choice(list(fallen))
+                fallen[m].append(s.transform(m, px, py, max(ground(px, py), ws.WATER - 90) - 60 * size, rot(k.R(-25, 25), k.R(-25, 25), k.R(0, 360)), size))
+    for m, rows in fallen.items():
+        s.scatter(m, 'rock_moss_set_01', 'Mountains', rows)
+
+
 # ---------------------------------------------------------------- the road
-SKULL_X = 3080.
-
-
-def rise(x):
-    return 90 + 130 * smooth(600, 3100, x)
-
-
-def ground(x, y):
-    """As in cg_mesh.py, without its small bumps."""
-    d = max(abs(y) - 560, 0)
-    return rise(x) - 9 + 34 * smooth(0, 260, d) + 30 * smooth(300, 1500, d)
-
-
 def pave():
-    """Big slabs in rows across the road, worn and a little out of level; some are gone and grass stands there."""
+    """Big slabs in rows across the road, worn and a little out of level; some are gone and grass stands there. They begin at the last step of the stairs."""
     stones, holes = {'SM_PavingA': [], 'SM_PavingB': []}, []
-    x = -1560.
+    x = ws.TOP + 18
     while x < 3560:
         scale = k.R(.82, 1.06)
         deep, y = 330 * scale, -560 + k.R(-150, 60)
@@ -123,7 +93,7 @@ def pave():
             cx, cy = x + deep / 2 + k.R(-3, 3), y + wide / 2
             y += wide + 3
             edge = abs(cy) > 330
-            if abs(cx - SKULL_X) > 500 and k.rng.random() < (.17 if edge else .035):
+            if cx > -1200 and abs(cx - SKULL_X) > 500 and k.rng.random() < (.17 if edge else .035):
                 holes.append((cx, cy))
                 continue
             slope = math.degrees(math.atan((rise(cx + 60) - rise(cx - 60)) / 120))
@@ -140,7 +110,7 @@ def columns():
     whole, broken = ('SM_ColumnA', 'SM_ColumnB'), ('SM_ColumnBrokenA', 'SM_ColumnBrokenB')
     spots = [(150 + 900 * i + k.R(-40, 40), side * (850 + k.R(-20, 20)), (side, i) in ((-1, 2), (1, 3), (-1, 4)), .84) for side in (-1, 1) for i in range(-1, 4)]
     spots += [(-300 + 1150 * i + k.R(-200, 200), side * k.R(1750, 1950), k.rng.random() < .4, .84) for side in (-1, 1) for i in range(4)]
-    spots += [(k.R(-300, 3300), side * k.R(2600, 3100), k.rng.random() < .4, .9) for side in (-1, 1) for _ in range(4)]
+    spots += [(k.R(-300, 3300), k.R(2500, 2900) if side > 0 else -k.R(2100, 2300), k.rng.random() < .4, .9) for side in (-1, 1) for _ in range(4)]  # on the left the ground ends there
     for x, y, gone, size in spots:
         z = ground(x, y)
         s.place(s.G['SM_Plinth'], 'Stone', 'Road', x, y, z - 26, rot(k.R(-1, 1), k.R(-1, 1), k.R(-4, 4)), .98)
@@ -175,6 +145,9 @@ def road_plants(holes):
         x, y = k.R(-700, 3500), k.R(-560, 560)
         if noise(x / 120., y / 120., 41) > .12:
             tuft(x, y, 1.2, 2.6)
+    for dx, y, wide, much in ((-250, -270, 75, 260), (-90, -330, 95, 420), (120, -300, 80, 260), (-60, 330, 85, 300), (190, 260, 110, 420), (300, -120, 90, 240), (330, 420, 120, 380), (-420, 300, 60, 150)):
+        for _ in range(much):  # high tufts round the remains, as in er_antlers.png
+            tuft(SKULL_X + dx + k.rng.gauss(0, wide), y + k.rng.gauss(0, wide * .5), 2.4, 6.4)
     for _ in range(420):
         x, side = k.R(-600, 3500), k.rng.choice((-1, 1))
         y = side * (600 + 1300 * k.rng.random() ** 1.4)
@@ -188,22 +161,19 @@ def road_plants(holes):
 
 
 def skull():
+    """They lie on the bare slabs, the head on its chin, and behind it the bones of the body burn blue."""
     z = rise(SKULL_X)
-    s.place(s.G['SM_Plinth'], 'Stone', 'Skull', SKULL_X, 0, z - 30, rot(.6, -.5, 4), 1.05, 'SkullStep')
-    s.place(s.G['SM_Lintel'], 'Stone', 'Skull', SKULL_X + 15, 0, z + 34, rot(0, 0, 92), .20, 'SkullStone')
-    top = z + 34 + 240 * .20
-    a = b.register(actors.spawn_actor_from_class(ue.StaticMeshActor, V(SKULL_X + 20, 0, top - 4), rot(0, 0, 0)), 'SkullHorns', 'Skull')
-    a.static_mesh_component.set_static_mesh(s.G['SM_SkullHorns'])
-    a.static_mesh_component.set_material(0, s.M['Skull'])
-    f = b.put('Cube', 'Fire', 'Skull', (SKULL_X + 105, 0, top + SKULL_FIRE[2] / 2 - 60), SKULL_FIRE, label='SkullFire', shadow=False)  # behind the face
-    f.static_mesh_component.set_collision_enabled(ue.CollisionEnabled.NO_COLLISION)
-    k.lamp('SkullLight', 'Skull', (SKULL_X - 210, -120, top + 150), 14., k.GLOW, 2200, 40, 'LitLow')
-    k.lamp('SkullLightBack', 'Skull', (SKULL_X + 130, 40, top + 190), 70., k.GLOW, 2600, 60, 'LitLow')
+    court.stand('SM_HornRemains', 'Remains', 'Skull', (SKULL_X, 0, z), label='HornRemains')
+    court.unseen('Remains', (SKULL_X + 130, 0, z + 100), (340, 330, 220))
+    build_fire.stand('SkullFire', 'Fire', 'Skull', (SKULL_X + 150, 0, z - 6), build_fire.BLUE_BOX)
+    for x, y, h, power, reach in ((-190, -150, 170, 7., 1800), (250, 60, 260, 60., 2600), (30, -150, 70, 16., 1300), (40, 160, 70, 16., 1300)):  # behind the black of the antlers it is bright
+        k.lamp('SkullLight', 'Skull', (SKULL_X + x, y, z + h), power, k.GLOW, reach, 45, 'LitLow')
+    k.lamp('HandLight', 'Skull', (SKULL_X + 5, 85, z + 200), 5., (.80, .88, 1.), 520, 25, 'LitLow')  # else hand and antlers are one black
     dots = []
-    for _ in range(150):
-        r, at, h = 40 + 420 * k.rng.random(), k.R(0, 2 * math.pi), 620 * k.rng.random() ** 1.3
-        size = k.R(.008, .022)
-        dots.append(ue.Transform(V(SKULL_X + r * math.cos(at), r * math.sin(at), top + h), rot(), V(size, size, size)))
+    for n in range(210):
+        r, at, h = 40 + (180 if n < 130 else 460) * k.rng.random(), k.R(0, 2 * math.pi), (330 if n < 130 else 640) * k.rng.random() ** 1.2
+        size = k.R(.007, .019)
+        dots.append(ue.Transform(V(SKULL_X + 90 + r * math.cos(at), r * math.sin(at), z + 12 + h), rot(), V(size, size, size)))
     s.scatter(b.SHAPES['Sphere'], 'Mote', 'Skull', dots, shadow=False)
 
 
@@ -224,6 +194,7 @@ def light(key, ambient, fog, grade, pitch=-40., yaw=0.):
     c.set_intensity(key[0])
     c.set_light_color(ue.LinearColor(*key[1], 1))
     c.set_editor_property('light_source_angle', 3.)
+    c.set_editor_property('forward_shading_priority', 1)
     named['StarAmbient'].set_actor_location(V(0, 0, 500), False, False)
     named['StarAmbient'].light_component.set_intensity(ambient)
     q = named['Grade'].get_editor_property('settings')
@@ -251,18 +222,27 @@ def shell(name, mat, folder):
     a = b.register(actors.spawn_actor_from_class(ue.StaticMeshActor, V()), name, folder)
     a.static_mesh_component.set_static_mesh(s.G[name])
     a.static_mesh_component.set_material(0, s.M[mat])
+    return a
 
 
 def road():
     s.G, s.S = s.import_generated(), s.load_scans()
     b.M = s.M = dict(road_materials(), LitLow=low_glow())
     shell('SM_Way', 'Mud', 'Road')
-    ceiling(60000)
+    mountains()
+    ceiling(100000)
+    court.build()
     holes = pave()
     columns()
     road_plants(holes)
     skull()
     light((2.2, (.62, .68, 1.)), 3.4, (.010, .25, VIOLET), 1.35, -38., 208.)
+    s.fill((.46, .50, 1.), .8, -24, 20)
+    b.put('Plane', 'Water', 'Sky', (9000, 0, ws.WATER), (60000, 60000, 100), label='WaterBehind', shadow=False)
+    for a in actors.get_all_level_actors():  # shown together with the bank, this level leaves sky, air, lamps and water to the other one
+        if a.actor_has_tag(b.TAG) and str(a.get_folder_path()) in ('Siofra/Lighting', 'Siofra/Sky'):
+            a.tags = [ue.Name(b.TAG), ue.Name('OnlyAlone')]
+    touch()
 
     cut = cue.frames('AncestorRoad')
     flare = cut['Flare'][0] / FPS
@@ -275,15 +255,42 @@ def road():
     # The last steps up to it
     lo, hi = cut['Skull']
     k.visitor(q, 'Skull', lo, hi, lambda x, y: rise(x))
-    k.camera(q, cuts, 'Cine_Skull', 30., lo, hi, k.glide(lo, hi, ((ends - 800, -70., rise(ends - 700) + 118.), (SKULL_X, 25., rise(SKULL_X) + 215.)), ((ends - 470, -66., rise(ends - 400) + 138.), (SKULL_X, 28., rise(SKULL_X) + 225.)), .7))
+    k.camera(q, cuts, 'Cine_Skull', 30., lo, hi, k.glide(lo, hi, ((ends - 800, -70., rise(ends - 700) + 118.), (SKULL_X, 25., rise(SKULL_X) + 135.)), ((ends - 470, -66., rise(ends - 400) + 138.), (SKULL_X, 28., rise(SKULL_X) + 130.)), .7))
     # It looks back
     lo, hi = cut['Flare']
-    k.camera(q, cuts, 'Cine_Flare', 35., lo, hi, k.glide(lo, hi, ((SKULL_X - 660, -120., rise(SKULL_X) + 130.), (SKULL_X, 6., rise(SKULL_X) + 226.)), ((SKULL_X - 430, -70., rise(SKULL_X) + 128.), (SKULL_X, 4., rise(SKULL_X) + 186.)), .3))
+    k.camera(q, cuts, 'Cine_Flare', 35., lo, hi, k.glide(lo, hi, ((SKULL_X - 660, -120., rise(SKULL_X) + 130.), (SKULL_X, 6., rise(SKULL_X) + 135.)), ((SKULL_X - 430, -70., rise(SKULL_X) + 128.), (SKULL_X, 4., rise(SKULL_X) + 112.)), .3))
     b.assets.save_loaded_asset(q, False)
 
 
+# ---------------------------------------------------------------- the hand on the antlers
+TOUCH = dict(Reach=(0, 90), Hand=(90, 165), Blaze=(165, 240))  # frames; SiofraJourney.cpp and touch() in journey_sound.py know them too
+STANDS = (SKULL_X - 60, -46.)  # before the head, between the antlers; reach_rig.py has it too, for there the arm is made to fit
+
+
+def touch():
+    """What one sees after pressing E: a hand comes out of the cloak and closes round the first of the spikes behind the head (Ma in court_mesh.py), and
+    everything burns up. The picture goes white at the end. How arm and fingers move is in the clip of reach_rig.py, which begins with the shot of the hand."""
+    whole, t.END = t.END, TOUCH['Blaze'][1]
+    q, cuts = k.open_film('SkullTouch', lambda sec: .10 + .24 * smooth(4.1, 5.5, sec) + .66 * smooth(5.4, 7.8, sec) ** 1.5)
+    s.M['Glove'] = k.leather()
+    top = rise(SKULL_X)
+    cue.VISITOR.update({n: (STANDS, STANDS, (0., 1.)) for n in ('Reach', 'Blaze')})
+    k.visitor(q, 'Reach', *TOUCH['Reach'], lambda x, y: top + 1., STANDS)
+    k.visitor(q, 'Blaze', TOUCH['Hand'][0], TOUCH['Blaze'][1], lambda x, y: top + 1., STANDS, True)
+    # First the picture of er_antlers.png, over their shoulder; then the hand, from where the fire is; then low from the side, when it blazes
+    lo, hi = TOUCH['Reach']
+    k.camera(q, cuts, 'Cine_Reach', 27., lo, hi, k.glide(lo, hi, ((SKULL_X - 430, 8., top + 172.), (SKULL_X, -2., top + 112.)), ((SKULL_X - 350, 2., top + 166.), (SKULL_X, -4., top + 112.)), .5))
+    lo, hi = TOUCH['Hand']
+    k.camera(q, cuts, 'Cine_Hand', 46., lo, hi, k.glide(lo, hi, ((SKULL_X + 36, 38., top + 150.), (SKULL_X - 18, -32., top + 119.)), ((SKULL_X + 24, 24., top + 143.), (SKULL_X - 15, -31., top + 118.)), .5))
+    lo, hi = TOUCH['Blaze']
+    k.camera(q, cuts, 'Cine_Blaze', 26., lo, hi, k.glide(lo, hi, ((SKULL_X - 390, 215., top + 70.), (SKULL_X - 10, -15., top + 112.)), ((SKULL_X - 325, 185., top + 70.), (SKULL_X - 10, -15., top + 118.)), .3))
+    b.assets.save_loaded_asset(q, False)
+    t.END = whole
+
+
 # ---------------------------------------------------------------- the gate
-MIST_BOX = (1000., 1350., 1250.)
+MIST_BOX = (900., 1500., 1250.)
+GATE_X = 1480.  # where the curtain of flowstone stands; SiofraJourney.cpp knows it too
 GOLDEN = """
 float z=q.z/box.z*.5+.5;
 float3 p=float3(q.xy,q.z*.52)/215.; p.z-=T*.24;
@@ -306,7 +313,7 @@ return lerp(float3(.010,.013,.006),float3(.215,.105,.018),pow(smoothstep(.40,.72
 
 
 def gate_materials():
-    m = dict(k.common_materials(), Wall=golden_wall(), Mud=k.ground('M_GateGround', 0.))  # a mirror would show the straight sides of the gate
+    m = dict(k.common_materials(), Wall=golden_wall(), Mud=k.ground('M_GateGround', 0., 2.3))  # a mirror would show the straight sides of the gate
     m.update(Sky=k.sky(), Rock=s.cleft_material('M_GateRock', (3.4, 1.5), gain=.62, streaks=.55, mossy=.1, tint=(.86, .95, .92)),
              Mist=k.veil('M_GoldenMist', MIST_BOX, GOLDEN, 210., .97, 44), Flicker=ue.load_asset(k.SLICE_MATS + 'M_FireFlicker'))
     return m
@@ -328,7 +335,7 @@ def gate():
     # What hangs round the gate and from the roof of the hall
     for n in range(64):
         by_gate = n < 34
-        x = k.R(1120, 1560) if by_gate else k.R(-400, 1100)
+        x = k.R(960, 1290) if by_gate else k.R(-1500, 1000)
         half, high = cave_size(x)
         u = k.R(-.92, .92)
         y = u * half
@@ -341,14 +348,17 @@ def gate():
         y = side * cave_size(x)[0] * k.R(.62, .90)
         name = k.rng.choice(('SM_ToothA', 'SM_ToothB', 'SM_ToothC'))
         s.place(s.G[name], 'Rock', 'Cave', x, y, mm.bed(x, y) - 12, rot(k.R(-3, 3), k.R(-3, 3), k.R(0, 360)), k.R(60, 260) / s.G[name].get_bounding_box().max.z, 'Stump')
-    x = 1640.
-    f = b.put('Cube', 'Mist', 'Gate', (x, 0, MIST_BOX[2] / 2 - 25), MIST_BOX, label='GoldenMist', shadow=False)
+    build_gate.golden(s.G, s.M['Rock'], GATE_X, s.M['Flicker'])
+    f = b.put('Cube', 'Mist', 'Gate', (GATE_X + 90 + MIST_BOX[0] / 2, 0, MIST_BOX[2] / 2 - 25), MIST_BOX, label='GoldenMist', shadow=False)  # what one walks into behind it
     f.static_mesh_component.set_collision_enabled(ue.CollisionEnabled.NO_COLLISION)
-    b.put('Cube', 'Wall', 'Gate', (2230, 0, 750), (20, 3400, 2000), label='GoldenWall', shadow=False)
-    for px, py, pz, power in ((1290, -160, 560, 11.), (1270, 170, 640, 11.), (2050, 60, 300, 20.)):
-        k.lamp('MistLight', 'Gate', (px, py, pz), power, GOLD, 1700, 90, 'Flicker', 0.)
-    k.lamp('HallLight', 'Gate', (-250, 250, 900), 30., (.20, .75, .80), 3400, 200, None, 0.)
+    b.put('Cube', 'Wall', 'Gate', (2400, 0, 750), (20, 3400, 2000), label='GoldenWall', shadow=False)
+    k.lamp('MistLight', 'Gate', (2050, 60, 300), 20., GOLD, 1700, 90, 'Flicker', 0.)
+    # The hall is closed on all sides, so no sky lights it: its own green dusk does
+    for px, py, pz, power in ((-250, 250, 900, 44.), (-1250, -350, 700, 30.), (450, -520, 620, 26.), (-500, 850, 420, 16.), (-600, -900, 420, 16.)):
+        k.lamp('HallLight', 'Gate', (px, py, pz), power * 1.6, (.20, .75, .80), 3400, 200, None, 0.)
     light((0., (.5, .9, .9)), 3., (.60, .25, (.0110, .0480, .0500)), 1.4)
+    s.fill((.30, .85, .86), .90, -38, 25)
+    s.fill((.34, .72, .95), .40, 20, 200)
 
     cut = cue.frames('AncestorGate')
     q, cuts = k.open_film('AncestorGate', lambda sec: 0.)

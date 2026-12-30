@@ -1,7 +1,7 @@
 """Runs inside Unreal (ue_tool.ps1 export_walker.py -Marker 'SIOFRA walker exported'). Takes the figure of the engine's own templates apart for visitor_rig.py:
-Saved/Visitor/walker.json  its mesh with the skin weights, its bones at rest, and where they are in every frame of its walk and of its standing (cm, Unreal's axes)
+Saved/Visitor/walker.json  its mesh with the skin weights, its bones at rest, and where they are in every frame of its walk, its run and its standing (cm, Unreal's axes)
 
-The four assets come from UE_5.6/Templates/TemplateResources/High/Characters/Content/Mannequins and lie in Content/Characters/Mannequins.
+The assets come from UE_5.6/Templates/TemplateResources/High/Characters/Content/Mannequins and lie in Content/Characters/Mannequins.
 """
 import json
 import os
@@ -10,7 +10,7 @@ import unreal as ue
 
 HOME = '/Game/Characters/Mannequins/'
 OUT = os.path.join(ue.Paths.convert_relative_path_to_full(ue.Paths.project_saved_dir()), 'Visitor')
-CLIPS = dict(Walk='Anims/Unarmed/Walk/MF_Unarmed_Walk_Fwd', Stand='Anims/Unarmed/MM_Idle')
+CLIPS = dict(Walk='Anims/Unarmed/Walk/MF_Unarmed_Walk_Fwd', Stand='Anims/Unarmed/MM_Idle', Run='Anims/Unarmed/Jog/MF_Unarmed_Jog_Fwd')
 KEEP = ('root', 'pelvis', 'spine_03', 'spine_05', 'neck_01', 'head', 'thigh_l', 'calf_l', 'foot_l', 'ball_l', 'thigh_r', 'calf_r', 'foot_r', 'ball_r')
 poses = ue.AnimPoseExtensions
 

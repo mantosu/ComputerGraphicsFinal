@@ -1,11 +1,12 @@
 """What one hears while one walks oneself, cut from the same recordings as the sound of the film. Needs numpy; writes SourceAssets/JourneySounds/*.wav.
 
-    python -E -P journey_sound.py
+    python -E -P journey_sound.py [steps places fog touch film]
 
 S_StepStone, S_StepCave, S_StepWet   six single steps of each kind; the game picks one when a foot comes down
 S_AirBank, S_AirRoad, S_AirCave      what the three places sound like, each without a beginning or an end
-S_Flare                              the skull burning up
-S_Film                               the sound of the film from the moment one is in the mist (Through), as ancestor_sound.py mixed it
+S_Fog                                going through the mist of a gate
+S_Touch                              the hand on the antlers, until everything is white
+S_Film                              the sound of the film from the moment one is in the mist (Through), as ancestor_sound.py mixed it
 """
 import os
 import sys
@@ -121,15 +122,63 @@ def places():
         put(name, endless(echoing(make, LOOP + 3.5)) * 1.6)
 
 
-def flare():
-    """As in ancestor_sound.flames(), but it begins when the hand touches the skull."""
-    n = int(3.6 * SR)
+def swelling(u, up, top, down):
+    """From nothing at up to full at top, slowly gone until down."""
+    rise = np.clip((u - up) / (top - up), 0, 1)
+    fall = np.clip((down - u) / (down - top), 0, 1)
+    return np.where(u < top, rise ** 2 * (3 - 2 * rise), fall ** 2.2)
+
+
+def fog():
+    """Through the mist of a gate: it draws breath, closes over whoever walks into it with a deep rush, and lets go of them in a long hiss."""
+    n = int(5.4 * SR)
     u = np.arange(n) / SR
 
     def make(m):
-        m.add(film.loop('Fire01', n, 9, .8, band(120, 5200)) * (level(-17) * np.minimum(u / 2.2, 1) ** 2.4 * np.exp(-np.maximum(0, u - 2.4) / .35))[:, None], .1, send=.5)
-        m.add(film.blow(2.6), 2.45, level(-9), send=.4)
-    put('S_Flare', faded(echoing(make, 6.5), 2.5), -4.)
+        # One wind, whose brightness goes up quickly and comes down slowly: each part of it has its own time
+        for k, (lo, hi, up, top, down, gain) in enumerate(((60, 190, .0, 1.15, 4.6, -20.), (190, 520, .0, 1.05, 4.2, -17.), (520, 1300, .15, 1.12, 3.6, -16.),
+                                                           (1300, 3200, .45, 1.18, 3.0, -19.), (3200, 8000, .70, 1.22, 2.4, -25.))):
+            wind = film.loop('Starter_Wind05' if k % 2 else 'Starter_Wind06', n, 20 + k, 1. if k > 1 else 1.7, band(lo, hi, .3))
+            m.add(wind * (level(gain) * swelling(u, up, top, down))[:, None], 0, send=.35)
+        # Steam played backwards is drawn in; then the same steam escapes
+        steam = film.slowed(film.TAPE['Steam01'][int(.3 * SR):int(2.0 * SR)].mean(1), 1.25)
+        drawn = sound.shaped(steam[::-1], band(700, 7000))[-int(1.2 * SR):]
+        drawn = drawn / np.abs(drawn).max() * np.linspace(0, 1, len(drawn)) ** 2.6
+        m.add(drawn, 0., level(-13.), -.15, .3)
+        away = film.loop('Steam01', n, 31, 1.6, band(450, 5200))
+        m.add(away * (level(-20.) * swelling(u, 1.1, 1.35, 4.8))[:, None], 0, send=.6)
+        # What rings in it: the wind in three narrow pipes, a fifth and a ninth above a deep C sharp
+        pipe = film.loop('Starter_Wind05', n, 33, 1.3, sound.peaks((138.6, 5, 1.), (207.7, 6, .7), (311.1, 8, .42), (622.3, 12, .10)))
+        m.add(pipe * (level(-21.) * swelling(u, .35, 1.6, 5.0) * (1 + .22 * sound.drift(n, 5., 12)))[:, None], 0, send=.7)
+        m.add(film.blow(2.9, 120), .85, level(-14.), send=.3)
+    put('S_Fog', faded(echoing(make, 7.2, .7), 2.6), -5.)
+
+
+def touch():
+    """The hand on the antlers. TOUCH and MEETS in build_ancestor_road.py: it lies on them after 4.27 s, all is white after 7.85 s."""
+    n, meets = int(8.6 * SR), 4.27
+    u = np.arange(n) / SR
+
+    def make(m):
+        m.add(film.loop('Starter_Wind06', n, 41, 2.6, band(45, 420)) * (level(-36.) * np.interp(u, (0, 1, 7.6, 8.2), (0, 1, 1, 0)))[:, None], 0, send=.35)
+        fire = film.loop('Fire01', n, 42, 1.7, lambda q: band(70, 3000)(q) * (1 + (q / 260.) ** 2) ** .25)
+        m.add(fire * level(np.interp(u, (0, 1, meets, 5.3, 7.7, 7.95), (-70, -31, -28, -24, -16, -80)))[:, None], 0, send=.4)
+        sparks = film.loop('Fire_Sparks01', n, 45, 1.3, band(700, 7000))
+        m.add(sparks * level(np.interp(u, (0, 1, meets, 7.7, 7.95), (-70, -36, -33, -24, -80)))[:, None], 0, send=.45)
+        # Everything holds its breath just before; then skin on old horn, and something far below answers
+        hush = film.loop('Steam01', n, 43, 3.2, band(120, 1500))
+        m.add(hush * (level(-26.) * swelling(u, 2.4, meets - .12, meets + .35))[:, None], 0, send=.5)
+        boots = recordings.load('boots').mean(1)
+        m.add(film.piece(boots, film.begins(boots, film.BOOTS[1][0]), .34, 1.9, band(60, 900)), meets - .02, level(-22.), 0., .4)
+        m.add(film.blow(3.4, 95), meets + .03, level(-13.), send=.55)
+        ring = film.loop('Starter_Wind05', n, 44, 1.3, sound.peaks((138.6, 4, 1.), (207.7, 5, .6), (415.3, 7, .30)))
+        m.add(ring * (level(-27.) * swelling(u, meets, 7.7, 8.5))[:, None], 0, send=.7)
+        # The same fire takes a breath, then a blow without an edge
+        k = int(3.6 * SR)
+        v = np.arange(k) / SR
+        m.add(film.loop('Fire01', k, 9, .8, band(120, 5200)) * (level(-17) * np.minimum(v / 2.2, 1) ** 2.4 * np.exp(-np.maximum(0, v - 2.4) / .35))[:, None], 5.4, send=.5)
+        m.add(film.blow(2.6), 7.75, level(-9), send=.4)
+    put('S_Touch', faded(echoing(make, 12.), 3.), -4.)
 
 
 def cut_film():
@@ -142,7 +191,6 @@ def cut_film():
 
 if __name__ == '__main__':
     os.makedirs(OUT, exist_ok=True)
-    steps()
-    places()
-    flare()
-    cut_film()
+    every = dict(steps=steps, places=places, fog=fog, touch=touch, film=cut_film)
+    for one in sys.argv[1:] or every:
+        every[one]()

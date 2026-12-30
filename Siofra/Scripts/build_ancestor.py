@@ -137,16 +137,17 @@ def sky():
 
 def clock():
     """What materials can read of the film: Now, its own time (the renderer's clock also counts the frames it warms up with), and Lit, how far
-    the light in the antlers has risen."""
+    the light in the antlers has risen. Blue is 1 as long as the blue gate is shut (build_gate.py)."""
     path = i.HOME + '/MPC_Ancestor'
     c = ue.load_asset(path) if assets.does_asset_exist(path) else b.tools.create_asset(
         'MPC_Ancestor', i.HOME, ue.MaterialParameterCollection, ue.MaterialParameterCollectionFactoryNew())
     rows = list(c.get_editor_property('scalar_parameters'))
     have = [str(p.get_editor_property('parameter_name')) for p in rows]
-    for name in ('Now', 'Lit'):
+    for name, value in (('Now', 0.), ('Lit', 0.), ('Blue', 1.)):
         if name not in have:
             p = ue.CollectionScalarParameter()
             p.set_editor_property('parameter_name', name)
+            p.set_editor_property('default_value', value)
             rows.append(p)
     if len(rows) > len(have):
         c.set_editor_property('scalar_parameters', rows)
@@ -226,7 +227,7 @@ return seen+sum*(.03+.97*pow(1.-saturate(V.z),4.));""" % (tuple(.15 * c for c in
     return finish(m)
 
 
-def ground(title='M_MarshGround', still=1.):
+def ground(title='M_MarshGround', still=1., gain=1.):
     """Silt that is a mirror where it is lowest and grows moss where it stays above the water. still: 0 for wet mud without any mirror."""
     m = b.new_material(title)
     m.set_editor_property('used_with_nanite', True)
@@ -246,7 +247,7 @@ float pool=smoothstep(3.6,1.4,z);
     out(custom(m, code + """
 float3 c=dot(D.rgb,float3(.3,.59,.11))*float3(.60,.70,.62)*.62;
 c=lerp(c,lerp(float3(.012,.020,.012),float3(.060,.084,.040),K.r)*(.5+1.2*dot(E.rgb,float3(.3,.59,.11))*2.),moss*.85);
-return c*lerp(1.,.42,wet);""", dict(pins, D=mud, E=look)), 'MP_BASE_COLOR')
+return c*lerp(1.,.42,wet)*%f;""" % gain, dict(pins, D=mud, E=look)), 'MP_BASE_COLOR')
     out(custom(m, code + 'return lerp(lerp(.88,.30,wet*(1.-.6*moss)),%f,pool);' % (.34 - .29 * still), pins, scalar=True), 'MP_ROUGHNESS')
     out(custom(m, code + 'return lerp(.05,.5,pool);', pins, scalar=True), 'MP_SPECULAR')  # else the banks shine as white as snow against the light
     out(custom(m, code + 'float3 n=normalize(float3(lerp(N.xy,M.xy*1.3,moss),1.)); return normalize(lerp(n,float3(0,0,1),pool*%f));' % (.9 * still), dict(pins, N=nm, M=nr)), 'MP_NORMAL')
@@ -270,22 +271,63 @@ return air*(1.-seen*lerp(.72,1.15,f.fbm(float3(P.xy/45.,P.z/500.))));""", {'V': 
 
 
 def cloth(title, color, rough):
-    """What the visitor wears. uv is (round the body, metres above the ground): threads, wear, and mud at the hem."""
+    """What the visitor wears. uv is (round the body, metres above the ground): woven wool, faded where it is rubbed, and mud at the hem. From uv.x = 10 on it is
+    the sword at their side (sword() in visitor_rig.py): 10 leather of the scabbard, 12 bronze, 14 the bound grip and the straps."""
     m = b.new_material(title, two_sided=True)
     m.set_editor_property('used_with_skeletal_mesh', True)
+    m.set_editor_property('shading_model', ue.MaterialShadingModel.MSM_DEFAULT_LIT)
     uv = node(m, 'TextureCoordinate')
-    out(custom(m, NOISE + """
-float worn=f.fbm(float3(U.x*9.,U.y*3.,2.)), thread=f.n(float3(U.x*150.,U.y*42.,5.));
-float3 c=float3(%f,%f,%f)*lerp(.55,1.5,worn)*lerp(.8,1.15,thread);
-return lerp(c,float3(.030,.030,.022),.7*smoothstep(.62,.30,U.y+.25*(worn-.5)));""" % color, {'U': uv}), 'MP_BASE_COLOR')
-    out(node(m, 'Constant', r=rough), 'MP_ROUGHNESS')
-    out(node(m, 'Constant', r=.3), 'MP_SPECULAR')
+    code = NOISE + """
+float sword=step(5.,U.x), kind=floor((U.x-10.)*.5+.01), metal=sword*step(.5,kind)*step(kind,1.5);
+float worn=f.fbm(float3(U.x*9.,U.y*3.,2.)), fleck=f.fbm(float3(U.x*4.+3.,U.y*2.2,9.)), rub=f.fbm(float3(U.x*7.,U.y*31.,kind*5.));
+float2 weave=float2(f.n(float3(U.x*230.,U.y*17.,5.)),f.n(float3(U.x*19.,U.y*170.,8.)))-.5;  // threads, none like the next: an even grid shimmers from afar
+"""
+    out(custom(m, code + """
+float close=smoothstep(240.,90.,D);  // right before the lens one sees the single threads
+weave=lerp(weave,.45*weave+1.1*(float2(f.n(float3(U.x*760.,U.y*95.,15.)),f.n(float3(U.x*85.,U.y*620.,18.)))-.5),close);
+float3 dye=float3(%f,%f,%f), pale=lerp(dot(dye,float3(.3,.59,.11)).xxx*1.2,dye*1.15,.72);
+float3 c=lerp(dye*.62,pale,smoothstep(.34,.70,worn))*(1.+.34*(weave.x+weave.y));
+c*=lerp(1.,.55,smoothstep(.52,.70,fleck));                                         // damp and old stains
+c=lerp(c,float3(.034,.030,.022),.8*smoothstep(.66,.30,U.y+.30*(worn-.5)));         // mud
+c*=1.+.45*pow(1.-saturate(abs(dot(normalize(N),V))),2.5);                        // the fuzz of the wool catches the light along its folds
+float3 hide=lerp(float3(.016,.010,.007),float3(.085,.048,.026),smoothstep(.45,.75,rub));
+float3 bronze=lerp(float3(.070,.075,.052),float3(.52,.37,.19),smoothstep(.34,.62,rub));
+return lerp(c,lerp(hide,bronze,metal),sword);""" % color, {'U': uv, 'D': node(m, 'PixelDepth'), 'N': node(m, 'VertexNormalWS'), 'V': node(m, 'CameraVectorWS')}), 'MP_BASE_COLOR')
+    out(custom(m, code + 'return lerp(%f,lerp(.62,.36,metal)+.25*(rub-.5),sword);' % rough, {'U': uv}, scalar=True), 'MP_ROUGHNESS')
+    out(custom(m, code + 'return metal*smoothstep(.30,.55,rub);', {'U': uv}, scalar=True), 'MP_METALLIC')
+    out(custom(m, 'return lerp(.12,.42,step(5.,U.x));', {'U': uv}, scalar=True), 'MP_SPECULAR')  # wool does not shine
     return finish(m)
 
 
-def veil(title, size, shape, thick, cover, steps=40):
+def leather():
+    """The glove of reach_rig.py: greased leather, dark in its creases and seams, lighter and smoother where it is rubbed.
+    The three uv sets hold (x, z), (hollow, y), (worn, 0) of the hand at rest, in metres."""
+    m = b.new_material('M_VisitorGlove')
+    m.set_editor_property('used_with_skeletal_mesh', True)
+    m.set_editor_property('tangent_space_normal', False)
+    pins = {k: node(m, 'TextureCoordinate', coordinate_index=n) for n, k in enumerate(('A', 'B', 'C'))}
+    code = NOISE + 'float3 p=float3(A.x,B.y,A.y)*100.; float dent=saturate(B.x), worn=saturate(C.x);\nfloat age=f.fbm(p*.42), fine=f.fbm(p*2.6+9.);\n'
+    out(custom(m, code + """
+float rub=saturate(worn*.9+(fine-.5)*.45+(age-.5)*.5);
+float3 c=lerp(float3(.088,.036,.018),float3(.225,.105,.056),smoothstep(.0,.95,rub));  // lighter than it looks: only blue light falls on it
+c*=lerp(.72,1.18,smoothstep(.3,.7,age));
+return c*(1.-.86*dent);""", pins), 'MP_BASE_COLOR')
+    out(custom(m, code + 'return saturate(lerp(.66,.44,worn)+.28*(fine-.5)+.22*dent);', pins, scalar=True), 'MP_ROUGHNESS')
+    out(custom(m, code + 'return .42*(1.-.7*dent);', pins, scalar=True), 'MP_SPECULAR')
+    # Grain, finer than the mesh
+    out(custom(m, code + """
+float3 g=0;
+for(int i=0;i<2;i++){ float3 a=p*(i?17.:7.); float e=.3, at=f.n(a);
+  g+=(float3(f.n(a+float3(e,0,0)),f.n(a+float3(0,e,0)),f.n(a+float3(0,0,e)))-at)/e*(i?.10:.13); }
+g-=N*dot(g,N);
+return normalize(N-g*(1.-.5*worn));""", dict(pins, N=node(m, 'VertexNormalWS'))), 'MP_NORMAL')
+    return finish(m)
+
+
+def veil(title, size, shape, thick, cover, steps=40, more=()):
     """Glowing mist or fire in a box of this size (cm). shape: HLSL that sets k, how dense it is at q (cm from the middle of the box), and c, its colour.
-    thick: cm of k=1 after which one hardly sees through; cover: how much of what lies behind it hides. The lens may stand inside."""
+    thick: cm of k=1 after which one hardly sees through; cover: how much of what lies behind it hides. The lens may stand inside.
+    more: what else of clock() the shape reads."""
     m = b.new_material(title, unlit=True, two_sided=True)
     m.set_editor_property('blend_mode', ue.BlendMode.BLEND_ALPHA_COMPOSITE)
     m.set_editor_property('disable_depth_test', True)  # solid things are met on the way, see SD
@@ -302,12 +344,13 @@ float j=frac(52.9829189*frac(dot(Parameters.SvPosition.xy,float2(.06711056,.0058
 for(int i=0;i<%d;i++){
   float3 q=o+d*(t0+(i+j)*dt), c=0; float k=0;
   %s
+  k*=saturate((t0+(i+j)*dt-20.)/160.);  // none right before the lens, where one would see how coarse it is
   float left=exp(-max(k,0.)*dt/%f);
   sum+=see*(1.-left)*c; see*=left;
 }
 return float4(sum,(1.-see)*%f);""" % (tuple(size) + (steps, steps, shape, thick, cover)),
                {'W': node(m, 'WorldPosition'), 'C': node(m, 'CameraPositionWS'), 'O': node(m, 'ObjectPositionWS'), 'S': node(m, 'TwoSidedSign'),
-                'SD': node(m, 'SceneDepth'), 'PD': node(m, 'PixelDepth'), 'T': node(m, 'Time'), 'Lit': now(m, 'Lit')})
+                'SD': node(m, 'SceneDepth'), 'PD': node(m, 'PixelDepth'), 'T': node(m, 'Time'), 'Lit': now(m, 'Lit'), **{name: now(m, name) for name in more}})
     n.set_editor_property('output_type', ue.CustomMaterialOutputType.CMOT_FLOAT4)
     for pin, on in (('MP_EMISSIVE_COLOR', dict(r=True, g=True, b=True, a=False)), ('MP_OPACITY', dict(r=False, g=False, b=False, a=True))):
         part = node(m, 'ComponentMask', **on)
@@ -345,7 +388,7 @@ def common_materials():
     kept = {k: ue.load_asset(SLICE_MATS + v) for k, v in dict(Fern='M_Fern', Grass='M_Grass', rock_moss_set_01='MI_rock_moss_set_01').items()}
     if None in kept.values():
         raise RuntimeError('missing materials: %s' % [k for k, v in kept.items() if not v])
-    return dict(kept, Mud=ground(), Cloak=cloth('M_VisitorCloak', (.060, .066, .080), .85), Legs=cloth('M_VisitorLegs', (.050, .042, .034), .6), LitGlow=glow_function())
+    return dict(kept, Mud=ground(), Cloak=cloth('M_VisitorCloak', (.150, .034, .024), .85), Legs=cloth('M_VisitorLegs', (.050, .042, .034), .6), LitGlow=glow_function())
 
 
 def build_materials():
@@ -542,18 +585,19 @@ def camera(q, cuts, name, focal, lo, hi, keys):
     t.section(cuts, lo, hi).set_camera_binding_id(q.get_binding_id(who))
 
 
-def visitor(q, shot, lo, hi, floor, at=None):
+def visitor(q, shot, lo, hi, floor, at=None, reaching=False):
     """The visitor in one shot, walking as ancestor_cue.py says or standing at a point. How legs and cloak move is in the clip of that shot
-    (visitor_rig.py); it was made for exactly this pace, so the feet stay where they are put."""
+    (visitor_rig.py); it was made for exactly this pace, so the feet stay where they are put. reaching: the figure with one arm held out (reach_rig.py)."""
     (x0, y0), (x1, y1) = (at, at) if at else cue.VISITOR[shot][:2]
     way = math.hypot(x1 - x0, y1 - y0)
     yaw = (math.degrees(math.atan2(y1 - y0, x1 - x0)) if way else 0.) - 90.
-    mesh, clips = i.rig(i.SOURCE + '../Visitor/SK_Visitor.glb', i.HOME + '/Visitor', 1.)
+    mesh, clips = i.rig(i.SOURCE + '../Visitor/SK_Visitor%s.glb' % ('Reach' if reaching else ''), i.HOME + '/Visitor' + ('Reach' if reaching else ''), 1.)
     g = b.register(actors.spawn_actor_from_class(ue.SkeletalMeshActor, V(x0, y0, floor(x0, y0)), rot(0, 0, yaw)), 'Visitor' + shot, 'Visitor')
     c = g.skeletal_mesh_component
     c.set_skinned_asset_and_update(mesh)
+    c.set_collision_profile_name('NoCollision')  # they stay in the level, unseen, while one walks there
     slots = [str(k) for k in c.get_material_slot_names()]
-    for part in ('Cloak', 'Legs'):
+    for part in ('Cloak', 'Legs') + (('Glove',) if reaching else ()):
         c.set_material(slots.index(part), s.M[part])
     c.set_editor_property('bounds_scale', 1.6)
     c.set_editor_property('visibility_based_anim_tick_option', ue.VisibilityBasedAnimTickOption.ALWAYS_TICK_POSE_AND_REFRESH_BONES)
@@ -561,8 +605,8 @@ def visitor(q, shot, lo, hi, floor, at=None):
     only_between(q, g, lo, hi, who)
     part = t.section(who.add_track(ue.MovieSceneSkeletalAnimationTrack), lo, hi)
     p = part.get_editor_property('params')
-    name = shot if way else 'Stand'
-    p.set_editor_property('animation', next(a for n, a in clips.items() if n == name or n.endswith('_' + name)))
+    name = shot if way else 'Reach' if reaching else 'Stand'
+    p.set_editor_property('animation', next(a for n, a in clips.items() if n == name or n.endswith('_' + name) or len(clips) == 1))
     part.set_editor_property('params', p)
     move = t.section(who.add_track(ue.MovieScene3DTransformTrack), lo, hi).get_all_channels()
     for f in range(lo, hi + 1):

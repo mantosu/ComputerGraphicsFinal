@@ -4,6 +4,8 @@ param([string]$Engine = 'D:\UE_5.6')
 
 $root = Split-Path $PSScriptRoot -Parent
 $started = Get-Date
+# The build tool asks git which files have changed and falls over names that git puts in quotes, as it does with Chinese ones
+$env:GIT_CONFIG_COUNT, $env:GIT_CONFIG_KEY_0, $env:GIT_CONFIG_VALUE_0 = '1', 'core.quotepath', 'false'
 $lines = & "$Engine\Engine\Build\BatchFiles\Build.bat" SiofraEditor Win64 Development "-Project=$root\Siofra.uproject" -WaitMutex -NoHotReloadFromIDE
 $code = $LASTEXITCODE
 $lines | Set-Content (Join-Path $root 'Saved\Logs\compile.log') -Encoding utf8

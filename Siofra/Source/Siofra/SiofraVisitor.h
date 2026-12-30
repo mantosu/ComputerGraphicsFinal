@@ -4,21 +4,21 @@
 #include "GameFramework/CharacterMovementComponent.h"
 #include "SiofraVisitor.generated.h"
 
-class UAnimSequence;
 class UCameraComponent;
 class USoundBase;
 class USpringArmComponent;
 
-/** Where one may walk: a box, and how low the ground may lie in it (the river gets deeper than one can wade). */
+/** Where one may walk: inside one of these fields, and nowhere the ground lies too low (the river gets deeper than one can wade). */
 USTRUCT(BlueprintType)
 struct FSiofraGround
 {
 	GENERATED_BODY()
 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Siofra") FVector Low = FVector(-1.e6);
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Siofra") FVector High = FVector(1.e6);
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Siofra") TArray<FBox2D> Fields;
+	/** A closed gate: nobody gets further along x than this. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Siofra") float Shut = 1.e9f;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Siofra") float Lowest = -1.e6f;
-	/** The height of the water. Where it reaches above the calves one can only walk. */
+	/** The height of the water. Where it reaches above the calves one can walk but not run. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Siofra") float Water = -1.e6f;
 };
 
@@ -32,7 +32,7 @@ public:
 	virtual bool StepUp(const FVector& GravDir, const FVector& Delta, const FHitResult& Hit, FStepDownResult* OutStepDownResult = nullptr) override;
 };
 
-/** The one in the cloak, seen from behind. Keys are read here: W A S D or the left stick, the mouse or the right stick, Shift to walk quickly. */
+/** The one in the cloak, seen from behind. Keys are read here: W A S D or the left stick, the mouse or the right stick, Shift to run. */
 UCLASS()
 class SIOFRA_API ASiofraVisitor : public ACharacter
 {
@@ -41,7 +41,7 @@ class SIOFRA_API ASiofraVisitor : public ACharacter
 public:
 	explicit ASiofraVisitor(const FObjectInitializer& Init);
 
-	void Dress(USkeletalMesh* Body, UMaterialInterface* Cloak, UMaterialInterface* Legs, UAnimSequence* Idle, UAnimSequence* Walk, UAnimSequence* Quick);
+	void Dress(USkeletalMesh* Body, UMaterialInterface* Cloak, UMaterialInterface* Legs, const struct FSiofraGaits& Gaits);
 
 	/** Puts them on the ground at a place, looking along Yaw, with the camera behind them. */
 	bool StandAt(const FVector& Place, float Yaw);
@@ -53,8 +53,9 @@ public:
 	UPROPERTY(Transient) TArray<TObjectPtr<USoundBase>> WetSteps;
 	bool bMayMove = false;
 
-	/** Walks there by itself; for the test walk of ASiofraJourney. */
+	/** Goes there by itself: through a gate, and all the way on the test walk of ASiofraJourney. It runs unless bStroll is set. */
 	TOptional<FVector> GoTo;
+	bool bStroll = false;
 
 	/** cm of water above the soles; below zero on land. */
 	float Depth() const;

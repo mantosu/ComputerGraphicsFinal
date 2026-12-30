@@ -1,8 +1,7 @@
-"""Three models for the film of the Ancestor Spirit that need numpy: python -E -P cg_mesh.py [name ...] writes SourceAssets/generated/<name>.glb
+"""Two models for the way to the Ancestor Spirit that need numpy: python -E -P cg_mesh.py [name ...] writes SourceAssets/generated/<name>.glb
 
-SM_SkullHorns   the skull that glows at the end of the road, with the Ancestor's own antlers on it
 SM_GateCave     the cave with the gate of mist: a hall that narrows to a gap between curtains of flowstone and widens again behind it
-SM_Way          the ground under the paved road
+SM_Way          the ground behind the blue gate, from the cleft over the square to the end of the road (way_shape.py)
 Unreal's axes, cm.
 """
 import os
@@ -15,6 +14,7 @@ sys.path.insert(0, HERE)
 import slice_mesh as g  # noqa: E402
 import stag_antlers as sa  # noqa: E402
 import stag_look as sl  # noqa: E402
+import way_shape as ws  # noqa: E402
 
 OUT = os.path.join(HERE, '..', 'SourceAssets', 'generated')
 _v = np.random.default_rng(12).uniform(-1, 1, (64, 64, 64))
@@ -36,7 +36,7 @@ def noise(x, y, z):
     return res
 
 
-# ---------------------------------------------------------------- the skull
+# ---------------------------------------------------------------- the skull inside the head of the remains (court_mesh.py)
 def melt(a, b, k):
     h = np.maximum(k - np.abs(a - b), 0) / k
     return np.minimum(a, b) - h * h * k * .25
@@ -85,29 +85,6 @@ def skull():
     return sa.surface(d, lo)
 
 
-def skull_horns(scale=2.6):
-    """In one: uv holds (light, groove); bone is told from antler by a light below zero."""
-    p, t = skull()
-    p = sa.smooth(p, t, 1)
-    n = sl.normals(p, t)
-    depth = np.clip(noise(p[:, 0] / 2.2, p[:, 1] / 7., p[:, 2] / 2.2) * 1.4 - .3, 0, 1)
-    q, tris, light, groove, _, _ = sa.solid(sa.antlers(np.random.default_rng(5)), np.random.default_rng(6))
-    qn = sl.normals(q, tris)
-    q = (q - (0, -61, sa.TOP)) + (0, -1.5, 11.)
-    pos, nrm = np.vstack([p, q]) * scale, np.vstack([n, qn])
-    # The chin lies on the stone, the brow leans back a little: nose down by 16 degrees
-    a = np.radians(16.)
-    turn = np.array([[1, 0, 0], [0, np.cos(a), -np.sin(a)], [0, np.sin(a), np.cos(a)]])
-    pos, nrm = pos @ turn.T, nrm @ turn.T
-    pos[:, 2] -= pos[:len(p), 2].min()
-    uv = np.vstack([np.stack([np.full(len(p), -1.), depth], 1), np.stack([light, groove], 1)])
-    # x to its left and y to its tail become Unreal's: it looks along -x, its left is +y ... seen from the front that is the picture's right
-    pos, nrm = (np.stack([v[:, 1], v[:, 0], v[:, 2]], 1) for v in (pos, nrm))
-    tri = np.vstack([t, tris + len(p)])[:, ::-1]
-    print('skull %d, antlers %d triangles, %.0f cm wide, %.0f high' % (len(t), len(tris), np.ptp(pos[:, 1]), pos[:, 2].max()))
-    return pos.tolist(), uv.tolist(), tri.tolist(), nrm.tolist()
-
-
 # ---------------------------------------------------------------- the cave with the gate
 GATE = 1500.  # where it is narrowest
 
@@ -120,10 +97,12 @@ def cave_size(x):
 
 def gate_cave():
     along, around = 620, 460
-    x = np.concatenate([np.linspace(-1700, 700, 170, endpoint=False), np.linspace(700, 2100, 330, endpoint=False), np.linspace(2100, 4200, 120)])
+    x = np.concatenate([np.linspace(-2150, -1300, 150, endpoint=False), np.linspace(-1300, 700, 150, endpoint=False), np.linspace(700, 2100, 330, endpoint=False), np.linspace(2100, 4200, 120)])
     a = np.linspace(0, np.pi, around)
     x, a = np.meshgrid(x, a, indexing='ij')
     w, h = cave_size(x)
+    shut = np.sqrt(np.clip(1 - np.clip((-1250 - x) / 900, 0, 1) ** 2, 0, 1))  # behind the visitor it is closed, like the end of an egg
+    w, h = w * shut + 1, h * shut + 1
     c, s = np.cos(a), np.sin(a)
     y, z = w * np.sign(c) * np.abs(c) ** .62, h * s ** .72 - 60
     wide = 1 + .22 * noise(x / 520, 3.3, np.sign(c) * 2.) * np.abs(c)
@@ -153,40 +132,33 @@ def gate_cave():
     return p.tolist(), (p[:, :2] / 100).tolist(), tri.tolist(), normal.tolist()
 
 
-# ---------------------------------------------------------------- the ground of the road
-def rise(x):
-    """The road climbs a little to where the skull lies."""
-    return 90 + 130 * step(600, 3100, x)
-
-
+# ---------------------------------------------------------------- the ground behind the blue gate
 def way_height(x, y):
-    d = np.maximum(np.abs(y) - 560, 0)
-    bank = 34 * step(0, 260, d) + 30 * step(300, 1500, d)
-    h = rise(x) - 9 + bank * (1 + .5 * noise(x / 400, y / 400, 3.)) + (2 + 9 * step(0, 300, d)) * noise(x / 110, y / 110, 1.) + (1 + 3 * step(0, 300, d)) * noise(x / 37, y / 37, 2.)
-    edge = 3700 + 160 * noise(x * 0 + 5, y / 260, 4.) - .05 * np.abs(y)
-    return h - 1500 * step(edge, edge + 900, x) - 900 * step(3000, 4400, np.abs(y))  # and behind it there is only sky
+    wild = np.maximum(step(560, 860, np.abs(y)), step(ws.FOOT, ws.FOOT - 200, x))  # beside the road, and everywhere on the square
+    h = ws.ground(x, y) + 20 * wild * noise(x / 400, y / 400, 3.) + (2 + 9 * wild) * noise(x / 110, y / 110, 1.) + (1 + 3 * wild) * noise(x / 37, y / 37, 2.)
+    h = h + 17 * step(ws.FOOT, ws.FOOT - 500, x) * noise(x / 230, y / 230, 5.)  # so that small islands look out of the pond
+    edge = 3900 + 160 * noise(x * 0 + 5, y / 260, 4.) + 1.1 * np.maximum(np.abs(y) - 1500, 0)
+    return h - 1600 * step(edge, edge + 900, x)  # and behind the remains there is only water
 
 
 def way():
-    x, y = np.arange(-1600, 4700, 16.), np.arange(-4300, 4301, 20.)
+    """Also writes its heights to generated/way_heights.bin, for build_ancestor_road.py, which has no numpy: x0, y0, dx, dy, nx, ny, then row after row."""
+    x, y = np.arange(-8900, 7600, 20.), np.arange(-4500, 4501, 24.)
     x, y = np.meshgrid(x, y, indexing='ij')
     n, m = x.shape
     p = np.stack([x, y, way_height(x, y)], -1).reshape(-1, 3)
+    np.concatenate([(-8900., -4500., 20., 24., n, m), p[:, 2]]).astype('f4').tofile(os.path.join(OUT, 'way_heights.bin'))
     k = np.arange((n - 1) * m).reshape(n - 1, m)[:, :-1].ravel()
     tri = np.vstack([np.stack([k, k + m, k + m + 1], 1), np.stack([k, k + m + 1, k + 1], 1)])
     print('way %d triangles' % len(tri))
     return p.tolist(), (p[:, :2] / 100).tolist(), tri.tolist(), sl.normals(p, tri).tolist()
 
 
-MESHES = dict(SM_SkullHorns=skull_horns, SM_GateCave=gate_cave, SM_Way=way)
+MESHES = dict(SM_GateCave=gate_cave, SM_Way=way)
 
 
 def look(name, mesh):
     p, n = np.array(mesh[0]), np.array(mesh[3])
-    if name == 'SM_SkullHorns':
-        views = [((0, 1, 0), (0, 0, 1), (-260, -10, 260, 330), 2.), ((1, 0, 0), (0, 0, 1), (-160, -10, 220, 330), 2.), ((0, 1, 0), (0, 0, 1), (-45, -5, 45, 80), 7.), ((.8, -.6, 0), (0, 0, 1), (-90, -5, 90, 80), 7.)]
-        imgs = [sl.picture(p, n, r, u, box, k, spread=2) for r, u, box, k in views]
-        sl.save(os.path.join(sl.OUT, 'skull.png'), sl.side_by_side(imgs))
     if name == 'SM_GateCave':
         q = p[(p[:, 0] < 1700) & (p[:, 2] > -80)]
         f = n[(p[:, 0] < 1700) & (p[:, 2] > -80)]
