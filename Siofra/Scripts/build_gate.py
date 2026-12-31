@@ -33,8 +33,11 @@ k=max(sheet*(.75+1.1*n),spill*.30)*left_;
 c=lerp(float3(.008,.034,.100),float3(.060,.300,.620),smoothstep(.38,.70,n))+float3(.30,.72,1.)*(.42*thread*smoothstep(.30,.60,n)+.95*rim*(.35+.9*run)+1.1*burn);
 """
 GOLD = SHEET % (FROM, 'float edge=(z>0.?(length(float2(q.y/285.,z/700.))-1.)*285.:abs(q.y)-285.)-12.;  // the hole in the flowstone (ROOT there)') + """
-k=max(sheet*(.75+1.1*n),spill*.28);
-c=lerp(float3(.020,.017,.006),float3(.40,.185,.026),smoothstep(.40,.70,n))+float3(1.,.60,.19)*(.40*thread*smoothstep(.32,.62,n)+.55*rim*(.35+.9*run));
+sheet=smoothstep(46.,42.,abs(q.x))*smoothstep(3.,-9.,edge);  // an even slab, as if behind glass: the mist moves in it, its faces do not
+float3 g=float3(q.y/64.,z/190.-T*.06,q.x/120.+T*.03);  // fine veils that rise, all of nearly the same gold: large dark patches in it looked like a hide
+float w2=f.fbm(g*.7), veil=smoothstep(.24,.78,.66*f.fbm(g+w2*1.9)+.34*f.fbm(g*float3(2.9,2.2,2.)+w2*3.-float3(0,T*.13,0)));
+k=sheet*(.85+.55*veil);
+c=lerp(float3(.078,.050,.019),float3(.250,.160,.062),veil)+float3(1.,.72,.36)*(.10*thread*veil+.26*rim*(.45+.7*run));
 """
 
 
@@ -88,3 +91,4 @@ def golden(meshes, rock, x, flicker):
     mist(k.veil('M_GoldenGate', GOLD_BOX, GOLD, 26., .97, 40), GOLD_BOX, 'GoldenGate', 'Gate', x, 0)
     for dx, y, z, power in ((-190, -110, 250, 22.), (-190, 120, 330, 22.), (-230, 0, 640, 26.)):
         glow('GoldGlow', 'Gate', (x + dx, y, z), power, (1., .58, .17), 2300, 90, flicker)  # far over the floor
+

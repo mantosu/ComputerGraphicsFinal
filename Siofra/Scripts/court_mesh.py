@@ -71,12 +71,22 @@ def box(n):
     return _boxes[n]
 
 
-def stone(size, at, rng, turn=None, cell=9., wear=1.):
-    """A worn block of this size with its middle at a place. turn: 3 x 3, applied before it is moved."""
+def stone(size, at, rng, turn=None, cell=9., wear=1., tight=False):
+    """A worn block of this size with its middle at a place. turn: 3 x 3, applied before it is moved. tight: its rounded edge lies in rows of triangles of its own, so that its
+    faces stay flat; without that, large cells make a cushion of it."""
     size = np.array(size, float)
-    q, tri = box(tuple(max(2, int(np.ceil(s / cell))) for s in size))
-    p = (q - .5) * size
     r = 3.2 * wear
+    n = tuple(max(2, int(np.ceil(s / cell))) for s in size)
+    if tight:
+        n = tuple(max(5, k + 2) for k in n)
+    q, tri = box(n)
+    if tight:
+        for ax in range(3):
+            t = min(r / size[ax], .3)
+            at_ = np.concatenate([[0., t * .45], np.linspace(t, 1 - t, n[ax] - 3), [1 - t * .45, 1.]])
+            q = q.copy() if ax == 0 else q
+            q[:, ax] = at_[np.round(q[:, ax] * n[ax]).astype(int)]
+    p = (q - .5) * size
     inner = np.clip(p, -size / 2 + r, size / 2 - r)
     n = p - inner
     n /= np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-9)

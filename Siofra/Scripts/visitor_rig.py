@@ -242,8 +242,9 @@ def tube(way, wide, thick, across, kind, around=22, boxy=2.6):
     return p, tri, uv.reshape(-1, 2)
 
 
-def sword():
-    """The sword at the left hip, in its scabbard, as (points, triangles, uv); x ahead, y to the right, z up. It is hidden in the cloak nowhere."""
+def sword(hilt=True):
+    """The sword at the left hip, in its scabbard, as (points, triangles, uv); x ahead, y to the right, z up. It is hidden in the cloak nowhere.
+    hilt: False when somebody has drawn it."""
     top, end = np.array((6., -29.5, 92.)), np.array((-55., -36.5, 42.))
     e = (end - top) / np.linalg.norm(end - top)
     flat = np.array((0., 1., 0.))
@@ -263,15 +264,8 @@ def sword():
            turned([(23., 2.2, .8), (23.1, 2.8, 1.45), (23.6, 3., 1.6), (24.2, 2.75, 1.4), (26., 2.75, 1.4), (26.6, 3., 1.6), (27.1, 2.8, 1.45), (27.2, 2.2, .8)], 1),
            turned([(long - 15, 1.8, .7), (long - 14.9, 2.45, 1.25), (long - 14.3, 2.6, 1.4), (long - 13.6, 2.35, 1.2), (long - 4, 2.05, 1.05), (long - 1.5, 1.5, .95), (long, .9, .8),
                    (long + 1.4, 1.05, 1.), (long + 2.4, .7, .7), (long + 2.8, 0, 0)], 1)]
-    # Guard: a bar across it whose ends bend a little towards the blade
-    g = np.linspace(-1, 1, 25)
-    res.append(tube(top + (-1.6 + 1.9 * g[:, None] ** 4) * e + 10.2 * g[:, None] * b, .80 + .45 * np.abs(g) ** 6 - .85 * (np.abs(g) > .97), .75 + .35 * np.abs(g) ** 6 - .7 * (np.abs(g) > .97), flat, 1))
-    # Grip, wound with leather, and pommel
-    h = np.linspace(-2.2, -14.6, 90)
-    belly = 1 + .16 * np.sin(np.clip((-h - 2.2) / 12.4, 0, 1) * np.pi)
-    wound = belly * (1 + .055 * np.sin(h * 2 * np.pi / 1.05))
-    res.append(turned(np.stack([h, 1.45 * wound, 1.1 * wound], 1)[::-1], 2, boxy=2.))
-    res.append(turned([(-19.4, 0, 0), (-19.3, .9, .8), (-18.7, 1.9, 1.3), (-17.2, 2.6, 1.6), (-15.8, 2.1, 1.4), (-15., 1.3, 1.1), (-14.6, 1.5, 1.25), (-14.1, 1.2, 1.)], 1, boxy=2.))
+    if hilt:
+        res += grip(top, e, flat, b)
     # Two straps carry it; they go up into the folds
     u = np.linspace(0, 1, 14)[:, None]
     for s_, to in ((4., (4., -21., 109.)), (25., (-7., -20., 108.))):
@@ -282,10 +276,27 @@ def sword():
     return np.vstack([k[0] for k in res]), np.vstack([k[1] + i for k, i in zip(res, first)]), np.vstack([k[2] for k in res])
 
 
-def cloak(arm=None, cell=1.15):
+def grip(top, e, flat, b, more=0.):
+    """What one holds of the sword, as pieces of tube(). top: where the blade begins; e: along the blade; b: the way the blade is wide; more: cm by which it is longer than for one hand."""
+    def turned(rows, kind, **more):
+        s_, w_, t_ = np.array(rows, float).T
+        return tube(top + s_[:, None] * e, w_, t_, b, kind, **more)
+    # Guard: a bar across it whose ends bend a little towards the blade
+    g = np.linspace(-1, 1, 25)
+    res = [tube(top + (-1.6 + 1.9 * g[:, None] ** 4) * e + 10.2 * g[:, None] * b, .80 + .45 * np.abs(g) ** 6 - .85 * (np.abs(g) > .97), .75 + .35 * np.abs(g) ** 6 - .7 * (np.abs(g) > .97), flat, 1)]
+    # Grip, wound with leather, and pommel
+    h = np.linspace(-2.2, -14.6 - more, 90 + int(6 * more))
+    belly = 1 + .16 * np.sin(np.clip((-h - 2.2) / (12.4 + more), 0, 1) * np.pi)
+    wound = belly * (1 + .055 * np.sin(h * 2 * np.pi / 1.05))
+    res.append(turned(np.stack([h, 1.45 * wound, 1.1 * wound], 1)[::-1], 2, boxy=2.))
+    res.append(turned([(s_ - more, w_, t_) for s_, w_, t_ in ((-19.4, 0, 0), (-19.3, .9, .8), (-18.7, 1.9, 1.3), (-17.2, 2.6, 1.6), (-15.8, 2.1, 1.4), (-15., 1.3, 1.1), (-14.6, 1.5, 1.25), (-14.1, 1.2, 1.))], 1, boxy=2.))
+    return res
+
+
+def cloak(arm=None, cell=1.15, drawn_=False):
     """(points, triangles, weights, uv) of cloak, hood and the sword at the left side: the figure of dragon_mesh.wanderer(), hollow and cut off at the shins.
     arm: shoulder, elbow and wrist of a right arm that is held out (x ahead, y to the right); the cloth hangs from it as a sleeve. Then there are two more
-    columns of weights, for upper arm and forearm."""
+    columns of weights, for upper arm and forearm. drawn_: for somebody who fights: the sword is out of its scabbard, and the cloak open in front, so that arms and legs come free."""
     lo, hi = np.array((-70., -48., 22.)), np.array((48. if arm is None else 66., 48., 190.))
     x, y, z = np.meshgrid(*(np.arange(lo[k], hi[k], cell) for k in range(3)), indexing='ij')
     p = np.stack([x, y, z], -1)
@@ -302,15 +313,39 @@ def cloak(arm=None, cell=1.15):
     low = step(110, 0, z)
     fx = x + 9 * low * low
     a = np.arctan2(y / 1.12, fx / .84)
-    fold = (1.2 + 3.4 * low) * np.sin(a * 9 + 2.2 * noise(np.cos(a) * 1.4 + 5, np.sin(a) * 1.4, z / 60.)) + 2.4 * noise(x / 13., y / 13., z / 30.)
+    # Heavy wool: round on the outside of a fold and sharp in its depth, and small creases across it all
+    fold = (1.3 + 4.5 * low) * (2.2 * np.abs(np.sin(a * 4.5 + 1.5 * noise(np.cos(a) * 1.4 + 5, np.sin(a) * 1.4, z / 60.))) - .7 - .7 * low) + 2.4 * noise(x / 13., y / 13., z / 30.) + .8 * noise(x / 4.2, y / 4.2, z / 13.)
     wall = np.sqrt((fx / .84) ** 2 + (y / 1.12) ** 2) - (20 + 13 * step(140, 5, z)) - fold
     hem = 27 + 4 * noise(np.cos(a) * 2 + 3, np.sin(a) * 2, 4.) + 3 * noise(np.cos(a) * 7, np.sin(a) * 7, 2.)
     d = np.maximum.reduce([wall * .7, z - 141, hem - z])
-    d = np.maximum(d, -np.maximum(wall * .7 + 2.4, z - 112))  # hollow below the ribs
-    d = cm.melt(d, egg((0, 0, 137), (17, 27, 13)), 10)
-    d = cm.melt(d, egg((-3, 0, 152), (16, 17, 14)) + 1.2 * noise(x / 7., y / 7., z / 4.), 9)
-    d = cm.melt(d, egg((-1, 0, 167), (15, 13.5, 16)), 9)
-    d = cm.melt(d, rod((-6, 0, 178), (-22, 0, 163), 8, 3), 9)
+    d = np.maximum(d, -np.maximum(wall * .7 + 2.4, z - (112 if not drawn_ else 126)))  # hollow below the ribs
+    if drawn_:
+        ahead = np.arctan2(np.abs(y / 1.12), fx / .84)  # from straight ahead, on both sides
+        edge = 1.16 + .10 * noise(z / 17., np.sign(y) * 3., 1.) - .34 * step(118, 136, z)
+        d = np.maximum(d, np.minimum((edge - ahead) * 26., 134 - z))
+    d = cm.melt(d, egg((0, 0, 137), (17, 27, 13)) if not drawn_ else np.minimum.reduce([egg((-1, 0, 136), (17, 26, 14)), rod((-1, -7, 144.5), (0, -21.5, 136), 14, 12), rod((-1, 7, 144.5), (0, 21.5, 136), 14, 12)]
+                                                                                              # and from there it falls along the arm, or it would end in a step like a pad
+                                                                                              + [rod((0, 21 * k, 134), (0, 16.5 * k, 84), 12, 7.5) + .10 * fold for k in (-1, 1)]), 10)  # over arms that move it has to lie wider
+    # A mantle lies over the shoulders, a second cloth with an edge of its own, torn in places
+    b = np.arctan2(y, x + 3)
+    pleat = .5 + .9 * step(146, 118, z) * (2 * np.abs(np.sin(b * 6.5 + 1.8 * noise(np.cos(b) * 2, np.sin(b) * 2, z / 40.))) - 1.1) + .8 * noise(x / 5., y / 5., z / 8.)
+    edge = 116.5 + 3.6 * noise(np.cos(b) * 2.2, np.sin(b) * 2.2, 7.) + 2.6 * noise(np.cos(b) * 8, np.sin(b) * 8, 3.) + 5 * np.maximum(noise(np.cos(b) * 5, np.sin(b) * 5, 11.) - .22, 0) * 3 - 5.5 * np.exp(-((np.abs(b) - np.pi) / .5) ** 2)
+    d = np.minimum(d, np.maximum.reduce([d - 2.1 - pleat, edge - z, z - 152]))
+    d = cm.melt(d, egg((-3, 0, 151), (15, 15.5, 11)) + 1.2 * noise(x / 7., y / 7., z / 4.), 5)
+
+    def coil(high, wide, thick, tips, seed):
+        """Cloth that lies in a heap round the neck, lower in front."""
+        far = np.hypot((x + 2.5) / 1.02, y)
+        up = z - high + tips * (x + 2.5) + 1.6 * noise(np.cos(b) * 1.8 + seed, np.sin(b) * 1.8, seed)
+        return np.hypot(far - wide - 1.1 * noise(np.cos(b) * 2.4, np.sin(b) * 2.4 + seed, 1.), up * 1.15) - thick - .7 * noise(x / 4., y / 4. + seed, z / 4.)
+    d = cm.melt(d, coil(147.5, 13.6, 3.9, .22, 2.), 2.2)
+    d = cm.melt(d, coil(153.5, 11.4, 3.5, .30, 6.), 2.)
+    # The hood: a seam over its crown, a tip that hangs behind, creases that run to it, and an opening with nothing but dark in it
+    hood = cm.melt(egg((-1, 0, 167), (14.2, 12.6, 16)), rod((-7, 0, 177), (-20, 0, 166), 7.4, 3.6), 6)
+    hood = cm.melt(hood, rod((-19, 0, 166), (-21.5, 0, 160), 4., 2.6), 5)
+    hood = hood - .8 * np.exp(-(y / .9) ** 2) * step(163, 172, z) + .75 * noise(x / 11., y / 5., (z + .9 * x) / 5.) + .35 * noise(x / 3., y / 3., z / 5.)
+    d = cm.melt(d, hood, 3.)
+    d = np.maximum(d, -egg((13.5, 0, 164.5), (11.5, 8.4, 11.2)))
     if arm is not None:
         body, d = d, cm.melt(d, sleeve(p, rod, *arm), 9)
     q, tri = sa.surface(d, lo)
@@ -332,6 +367,7 @@ def cloak(arm=None, cell=1.15):
     if np.einsum('ij,ij->', q[tri[:, 0]], np.cross(q[tri[:, 1]], q[tri[:, 2]])) < 0:
         tri = tri[:, ::-1]
     uv = np.stack([np.arctan2(-y1, -fx) / np.pi, z1 / 100], 1)
+    uv[np.linalg.norm((q - (13.5, 0, 164.5)) / (11.5, 8.4, 11.2), axis=1) < 1.03, 1] = 0.       # within the hood it is as dark as the mud on the hem
     if arm is not None:
         s_, e_, w_ = (np.array(v, float) for v in arm)
         at = np.clip((q - lo) / cell, 0, np.array(body.shape) - 1.001)
@@ -343,7 +379,7 @@ def cloak(arm=None, cell=1.15):
         fore = step(-6., 6., past)
         w = np.hstack([w * (1 - own[:, None]), (own * (1 - fore))[:, None], (own * fore)[:, None]])
         uv = uv * (1 - own[:, None]) + own[:, None] * np.stack([(q[:, 2] + .6 * q[:, 1]) / 80., 1.25 + past / 100], 1)
-    sq, stri, suv = sword()
+    sq, stri, suv = sword(not drawn_)
     hangs = np.zeros((len(sq), w.shape[1]))
     hangs[:, 0] = 1
     p = np.vstack([q, sq])

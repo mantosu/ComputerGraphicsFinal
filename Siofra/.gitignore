@@ -9,3 +9,5 @@ __pycache__/
 /Content/
 /SourceAssets/*
 !/SourceAssets/CREDITS.md
+# The packed game (Scripts/package.ps1), too big as well
+/Game/

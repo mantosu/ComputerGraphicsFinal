@@ -267,11 +267,12 @@ def hollow(p, tri, n, times=1):
     return ((q - p) * n).sum(1)
 
 
-def glove(hand, posed):
+def glove(hand, posed, fine=2):
     """(points, triangles, uv, weights over ARM) of the posed hand in leather: creased where it bends, sewn along the fingers and with three rows of
-    stitches on its back. uv: (x, z), (hollow, y), (worn, 0) of the hand at rest, for the grain."""
+    stitches on its back. uv: (x, z), (hollow, y), (worn, 0) of the hand at rest, for the grain. fine: how often the net of the hand is divided."""
     p, tri, w, rest = finer(hand.moved(posed), hand.tri, hand.w, hand.pos)
-    p, tri, w, rest = finer(p, tri, w, rest)
+    for _ in range(fine - 1):
+        p, tri, w, rest = finer(p, tri, w, rest)
     n = sl.normals(p, tri)
     if np.einsum('ij,ij->', p[tri[:, 0]] - p.mean(0), np.cross(p[tri[:, 1]] - p.mean(0), p[tri[:, 2]] - p.mean(0))) < 0:
         tri, n = tri[:, ::-1], -n
@@ -306,9 +307,9 @@ def glove(hand, posed):
     up = up + .06 * step(1.6, -1., x) * np.sin(x * 4.4 + 1.6 * noise(x / 3., y / 1.8, z / 1.8) + .8 * y)
     p = p + n * up[:, None]
     n = sl.normals(p, tri)
-    fine, wide = hollow(p, tri, n, 2), hollow(p, tri, n, 14)
+    near, wide = hollow(p, tri, n, 2), hollow(p, tri, n, 14)
     worn = np.clip(-wide * 7. - .15, 0, 1) * step(-3., 2., x)
-    return p, tri, np.stack([rest[:, 0] / 100, rest[:, 2] / 100, np.clip(fine * 42 + wide * 3., 0, 1), rest[:, 1] / 100, worn, 0 * worn], 1), w
+    return p, tri, np.stack([rest[:, 0] / 100, rest[:, 2] / 100, np.clip(near * 42 + wide * 3., 0, 1), rest[:, 1] / 100, worn, 0 * worn], 1), w
 
 
 # ---------------------------------------------------------------- the arm

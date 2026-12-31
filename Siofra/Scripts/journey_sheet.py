@@ -1,4 +1,4 @@
-"""Pictures of walk_alone.ps1 side by side, read from left to right: python journey_sheet.py first last [columns] [width of one]
+"""Pictures of walk_alone.ps1 side by side, read from left to right: python journey_sheet.py first last [columns] [width of one] [folder in Saved/Journey]
 
 Writes Saved/Journey/show/sheet.jpg.
 """
@@ -10,8 +10,9 @@ import sys
 HERE = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'Saved', 'Journey'))
 
 
-def main(first, last, across=4, wide=640):
-    found = [p for p in sorted(glob.glob(HERE + '/[0-9][0-9]_*.png')) if first <= int(os.path.basename(p)[:2]) <= last]
+def main(first, last, across=4, wide=640, folder='.'):
+    first, last, across, wide = int(first), int(last), int(across), int(wide)
+    found = [p for p in sorted(glob.glob(HERE + '/' + folder + '/[0-9][0-9]_*.png')) if first <= int(os.path.basename(p)[:2]) <= last]
     args = []
     for p in found:
         args += ['-i', p]
@@ -23,4 +24,4 @@ def main(first, last, across=4, wide=640):
 
 
 if __name__ == '__main__':
-    main(*(int(v) for v in sys.argv[1:]))
+    main(*sys.argv[1:])
