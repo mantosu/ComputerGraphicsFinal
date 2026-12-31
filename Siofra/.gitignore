@@ -1,0 +1,11 @@
+Binaries/
+Build/
+DerivedDataCache/
+Intermediate/
+Saved/
+__pycache__/
+
+# 4.4 GB, and single files over GitHub's 100 MB. Where every asset comes from is in SourceAssets/CREDITS.md.
+/Content/
+/SourceAssets/*
+!/SourceAssets/CREDITS.md
