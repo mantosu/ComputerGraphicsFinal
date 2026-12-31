@@ -11,6 +11,10 @@
 
 启动后按空格跳过开场。用 WASD、Q/Z 漫游，右键拖动视角，靠近祭坛后按 E 点火。按 Tab 打开渲染对照面板，G 切换路径追踪，O 切换加权 OIT，B 切换逐像素链表参考，F12 截图。
 
+## Siofra
+
+`Siofra` 是另一个用 UE 5.6 做的可玩关卡，不用装 UE 就能玩。怎么下载、怎么进游戏见 [Siofra/README.md](Siofra/README.md)。
+
 ## 文件
 
 `src` 和 `shaders` 是 OpenGL 自研渲染器，`assets` 是共用场景，`Unreal` 是 UE5.5 工程骨架，`results` 是实验输出，`output/StarTide_report.pdf` 是小组报告，`output/StarTide_defense.pptx` 是答辩演示文稿，`output/StarTide.mp4` 是演示视频。
