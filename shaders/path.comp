@@ -80,7 +80,7 @@ vec3 integrate(vec3 o,vec3 d){
    if(i==0){trans=exp(-.014*dist-.00038*dist*dist);haze=(1.-trans)*mist(d);}
    if(t.emit.w==1.&&n.y>.9)n=wave(p);
    float weight=(mis&&i>0&&t.emit.w>=3.)?power(prev,lightPDF(t,dist*dist,d)):1.;
-   sum+=beta*emission(t.emit)*weight;
+   sum+=beta*(emission(t.emit)*weight+altarGlow(p,t.emit.w==1.));
    if(i==bounces)break;
    o=p+n*.001;
    if(mis&&mask!=0)sum+=beta*directLight(o,n,-d,t);

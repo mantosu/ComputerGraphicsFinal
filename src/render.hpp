@@ -72,6 +72,7 @@ struct Camera {
     }
 };
 struct Settings {
+    int debug = 0;
     int mask = 0, bounces = 3;
     bool pt = false, oit = true, ppll = false, mis = true, bvh = true, reverse = false, effects = true;
     float time = 0, awake = 0, exposure = 1;
@@ -89,8 +90,8 @@ struct Renderer {
     Scene scene;
     Program sky{"sky.frag"}, solid{"solid.frag", "solid.vert"}, path{"path.comp", ""},
         veil{"veil.frag", "veil.vert"}, post{"final.frag"}, resolve{"resolve.comp", ""};
-    GLuint vao, vbo, buf[3], fb[3], tex[7];
-    enum { Base, Mirror, Acc, Rev, History, Depth, MirrorDepth };
+    GLuint vao, vbo, buf[3], fb[3], tex[8];
+    enum { Base, Mirror, Acc, Rev, History, Depth, MirrorDepth, Alternate };
     GLuint lists[2]{}, usage[2]{};
     int listPixels = 0, capacity = 0;
     int w, h, spp = 0, seedOffset = 0;
@@ -123,23 +124,25 @@ struct Renderer {
             offset += widths[i] * 4;
         }
         glGenFramebuffers(3, fb);
-        glGenTextures(7, tex);
+        glGenTextures(8, tex);
         resize(w, h);
     }
     void resize(int W, int H) {
         w = W;
         h = H;
         spp = 0;
-        for (int i = 0; i < 7; i++) {
+        for (int i = 0; i < 8; i++) {
+            if (i == Alternate && w > 640)
+                continue; // Only used by the 320–640 px MIS comparison.
             bool half = i == Mirror || i == MirrorDepth;
             glBindTexture(GL_TEXTURE_2D, tex[i]);
             glTexImage2D(GL_TEXTURE_2D, 0,
-                         i >= Depth                   ? GL_DEPTH_COMPONENT24
-                         : (i == History || i == Acc) ? GL_RGBA32F
-                         : i == Rev                   ? GL_R32F
-                                                      : GL_RGBA16F,
-                         half ? w / 2 : w, half ? h / 2 : h, 0, i >= Depth ? GL_DEPTH_COMPONENT : GL_RGBA,
-                         GL_FLOAT, nullptr);
+                         (i == Depth || i == MirrorDepth)               ? GL_DEPTH_COMPONENT24
+                         : (i == History || i == Alternate || i == Acc) ? GL_RGBA32F
+                         : i == Rev                                     ? GL_R32F
+                                                                        : GL_RGBA16F,
+                         half ? w / 2 : w, half ? h / 2 : h, 0,
+                         (i == Depth || i == MirrorDepth) ? GL_DEPTH_COMPONENT : GL_RGBA, GL_FLOAT, nullptr);
             for (auto p : {GL_TEXTURE_MIN_FILTER, GL_TEXTURE_MAG_FILTER})
                 glTexParameteri(GL_TEXTURE_2D, p, GL_LINEAR);
             for (auto p : {GL_TEXTURE_WRAP_S, GL_TEXTURE_WRAP_T})
@@ -166,6 +169,7 @@ struct Renderer {
         p.set("vp", vp);
         p.set("invVP", inverse(vp));
         p.set("tm", s.time);
+        p.set("debugView", s.debug);
         p.set("mask", s.mask);
         glUniform2f(glGetUniformLocation(p.id, "size"), float(w), float(h));
     }
@@ -242,6 +246,7 @@ struct Renderer {
         float zero[4] = {}, one[4] = {1, 1, 1, 1};
         glClearBufferfv(GL_COLOR, 0, zero);
         glClearBufferfv(GL_COLOR, 1, one);
+        usage[0] = usage[1] = 0;
         if (!s.effects)
             return;
         vector<Sprite> sprites;
@@ -265,6 +270,18 @@ struct Renderer {
                         {p + vec3(rnd() - .5f, u * 2, rnd() - .5f), {.063, .14, 0, .69f + rnd() * .3f}});
                 }
             }
+        // Luminous motes spiral into the gate after the second ignition.
+        if ((s.mask & (s.mask - 1)) != 0)
+            for (int j = 0; j < 185; ++j) {
+                float u = fract(rnd() + .14f * s.time);
+                float a = j * 2.4f + s.time * .7f;
+                float radius = 5.f - 3.6f * u;
+                sprites.push_back(
+                    {{radius * cos(a), .6f + 6.f * u, -6.f + radius * sin(a)}, {.05f, .14f, 0, rnd()}});
+            }
+        if (s.mask == 7)
+            for (int i = 0; i < 3; ++i)
+                sprites.push_back({{i == 1 ? 2.5f : -2.5f, 6, 10.f - 6 * i}, {.65f, 4, 4, i}});
         if (s.awake > 0)
             for (int k : {-1, 1})
                 sprites.push_back({{1.65f * sin(.37f * s.time), 4.67f + .6f * sin(.91f * s.time),
@@ -299,7 +316,7 @@ struct Renderer {
         glDepthMask(0);
         glEnable(GL_BLEND);
         static auto blend = proc<void(APIENTRY *)(GLuint, GLenum, GLenum)>("glBlendFunci");
-        blend(0, GL_ONE, s.oit ? GL_ONE : GL_ONE_MINUS_SRC_ALPHA);
+        blend(0, GL_ONE, (s.oit || s.debug == 4) ? GL_ONE : GL_ONE_MINUS_SRC_ALPHA);
         blend(1, GL_ZERO, GL_ONE_MINUS_SRC_ALPHA);
         glDrawArrays(GL_TRIANGLES, 0, int(v.size()));
         glDisable(GL_BLEND);
@@ -314,12 +331,13 @@ struct Renderer {
         use(post, c, s);
         post.set("oit", int(s.oit && !s.ppll));
         post.set("exposure", s.exposure);
+        post.tex("depthMap", 3, tex[Depth]);
         post.tex("base", 0, tex[s.pt ? History : Base]);
         post.tex("acc", 1, tex[Acc]);
         post.tex("reveal", 2, tex[Rev]);
         glDrawArrays(GL_TRIANGLES, 0, 3);
     }
-    void draw(Camera c, const Settings &s, int W, int H) {
+    void draw(Camera c, const Settings &s, int W, int H, int left = 0, int right = -1) {
         if (!s.pt) {
             opaque(c, s, true);
             spp = 0;
@@ -328,7 +346,11 @@ struct Renderer {
         if (s.pt)
             trace(c, s);
         transparent(c, s);
+        // Clip only the final composite. Each pass retains the full camera projection.
+        glEnable(GL_SCISSOR_TEST);
+        glScissor(left, 0, (right < 0 ? W : right) - left, H);
         finish(c, s, W, H);
+        glDisable(GL_SCISSOR_TEST);
         if (auto e = glGetError())
             throw std::runtime_error("GL error " + std::to_string(e));
     }

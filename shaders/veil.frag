@@ -13,7 +13,10 @@ uniform float awake;
 void main(){
  vec2 p=coord;float r=length(p);
  vec3 c;float a;
- if(kind.x==3.){
+ if(kind.x==4.){
+   a=.42*exp(-abs(p.x)*6.)*(1.-smoothstep(.55,1.,abs(p.y)));
+   c=vec3(.65,3.,5.)*(.85+.15*sin(tm*3.+kind.y));
+ }else if(kind.x==3.){
    float u=abs(p.x),v=p.y;
    float f=fbm(vec2(u*8.,v*2.-tm*.48));
    if(f+.42*u>awake*1.46)discard;
@@ -37,6 +40,7 @@ void main(){
    a=exp(-r*r*7.)*(.54+.39*sin(tm*1.4+kind.y*87.));
  }
  if(a<.003)discard;
+ if(debugView==4){accum=vec4(1);reveal=vec4(0);return;}
  if(ppll){
    uint i=atomicAdd(used,1u);
    if(i<uint(nodes.length())){

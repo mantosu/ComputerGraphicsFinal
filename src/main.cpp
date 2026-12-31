@@ -188,7 +188,9 @@ void movie(int W, int H, bool stills) {
     if (_pclose(f))
         throw std::runtime_error("encoding failed");
 }
+#include "inspection.hpp"
 struct Game {
+    float summon = -1;
     Camera c;
     Settings s;
     float intro = 0, film = -1;
@@ -210,10 +212,28 @@ struct Game {
         if (id < 0)
             return false;
         s.mask |= 1 << id;
+        if (s.mask == 7) {
+            summon = 0;
+            s.effects = true;
+        }
         return true;
     }
-    void tick(float dt) {
-        if (film >= 0) {
+    void tick(float dt, bool rasterOverride = false) {
+        if (summon >= 0) {
+            summon += dt;
+            s.time += dt;
+            s.awake = smoothstep(.55f, 4.6f, summon);
+            // Rise from the waterline, arc around the emerging ray, then ease into a wide shot.
+            float u = smoothstep(0.f, 9.f, summon);
+            float a = mix(-.78f, .63f, u);
+            float radius = 7.f + 4.f * u;
+            vec3 target(1.65f * sin(.37f * s.time), 4.67f + .6f * sin(.91f * s.time),
+                        -5.f + 1.46f * cos(.52f * s.time));
+            c = aim({radius * sin(a), 1.2f + 6.f * u, -5.f + radius * cos(a)},
+                    mix(vec3(0, 3, -5), target, s.awake));
+            if (summon >= 9)
+                summon = -1;
+        } else if (film >= 0) {
             film += dt;
             c = tour(film, s);
             if (film >= 120)
@@ -221,7 +241,7 @@ struct Game {
         } else if (intro < 7) {
             intro = std::min(7.f, intro + dt);
             c = tour(intro * 2, s);
-        } else if (!s.pt && !paused) {
+        } else if ((!s.pt || rasterOverride) && !paused) {
             s.time += dt;
             if (s.mask == 7)
                 s.awake = std::min(1.f, s.awake + dt * .26f);
@@ -248,6 +268,7 @@ void play(GLFWwindow *win, int W, int H, bool test) {
     style.Colors[ImGuiCol_CheckMark] = {.4f, .94f, .92f, 1};
     Renderer r(W, H);
     Game g;
+    Inspection view;
     auto &c = g.c;
     auto &s = g.s;
     double last = glfwGetTime(), mx = 0, my = 0;
@@ -273,6 +294,21 @@ void play(GLFWwindow *win, int W, int H, bool test) {
         if (pressed(ImGuiKey_H))
             g.hud = !g.hud;
         bool reset = false, save = pressed(ImGuiKey_F12);
+        if (pressed(ImGuiKey_F1))
+            view.help = !view.help;
+        if (pressed(ImGuiKey_F2))
+            view.stats = !view.stats;
+        if (pressed(ImGuiKey_F11)) {
+            view.fullscreen(win);
+            glfwGetFramebufferSize(win, &W, &H);
+            reset = true;
+        }
+        if (pressed(ImGuiKey_R) || pressed(ImGuiKey_F)) {
+            view.split = false;
+            view.debug = 0;
+            view.stats = false;
+            view.help = false;
+        }
         if (pressed(ImGuiKey_R)) {
             g = Game{};
             reset = true;
@@ -289,6 +325,10 @@ void play(GLFWwindow *win, int W, int H, bool test) {
                 c = Camera{};
             }
             g.film = -1;
+            if (g.summon >= 0) {
+                g.summon = -1;
+                s.awake = 1;
+            }
             reset = true;
         }
         if (test) {
@@ -300,6 +340,14 @@ void play(GLFWwindow *win, int W, int H, bool test) {
                     throw std::runtime_error("ignite");
             }
             if (frame == 3) {
+                if (g.summon < 0)
+                    throw std::runtime_error("missing summon");
+                g.tick(4);
+                if (s.awake <= 0 || s.awake >= 1)
+                    throw std::runtime_error("summon progress");
+                g.tick(6);
+                if (g.summon >= 0 || s.awake != 1)
+                    throw std::runtime_error("summon end");
                 if (s.mask != 7 || g.ignite())
                     throw std::runtime_error("state");
                 s.awake = 1;
@@ -310,6 +358,14 @@ void play(GLFWwindow *win, int W, int H, bool test) {
                 s.pt = true;
                 reset = true;
             }
+            if (frame >= 7) {
+                view.stats = true;
+                view.help = frame == 7;
+                view.split = frame <= 11;
+                view.mode = std::min(frame - 7, 3);
+                view.debug = frame >= 12 ? frame - 11 : 0;
+                reset = frame != 11;
+            }
             if (frame == 6) {
                 c.eye.x += 1;
                 reset = true;
@@ -317,7 +373,7 @@ void play(GLFWwindow *win, int W, int H, bool test) {
         }
         double x, y;
         glfwGetCursorPos(win, &x, &y);
-        bool free = g.intro >= 7 && g.film < 0;
+        bool free = g.intro >= 7 && g.film < 0 && g.summon < 0;
         if (free) {
             if (glfwGetMouseButton(win, GLFW_MOUSE_BUTTON_RIGHT) && !io.WantCaptureMouse &&
                 (mx != x || my != y)) {
@@ -335,44 +391,73 @@ void play(GLFWwindow *win, int W, int H, bool test) {
                 c.eye = clamp(c.eye, vec3(-16, .58, -26), vec3(16, 19, 23));
                 reset = true;
             }
+            if (pressed(ImGuiKey_V)) {
+                view.split = !view.split;
+                view.debug = 0;
+                reset = true;
+            }
             if (pressed(ImGuiKey_E) && g.ignite()) {
+                view.split = false;
+                view.debug = 0;
+                if (g.summon >= 0) {
+                    view.stats = false;
+                    view.help = false;
+                    g.panel = false;
+                    free = false;
+                }
                 s.pt = false;
                 g.paused = false;
                 reset = true;
             }
-            if (pressed(ImGuiKey_G)) {
-                s.pt = !s.pt;
+            if (free && (pressed(ImGuiKey_G) || pressed(ImGuiKey_O) || pressed(ImGuiKey_B))) {
+                view.split = false;
+                view.debug = 0;
                 reset = true;
             }
-            if (pressed(ImGuiKey_O)) {
-                s.ppll = false;
-                s.oit = !s.oit;
-            }
-            if (pressed(ImGuiKey_B))
-                s.ppll = !s.ppll;
-            if (pressed(ImGuiKey_P))
-                g.paused = !g.paused;
-            if (pressed(ImGuiKey_1) || pressed(ImGuiKey_2)) {
-                bool close = pressed(ImGuiKey_2);
-                c = close ? aim({.4f, 3.45f, 1.9f}, {0, 4.82f, -5}) : Camera{};
-                s.mask = 7;
-                s.awake = 1;
-                s.time = 4;
-                g.paused = true;
-                reset = true;
+            if (free) {
+                if (pressed(ImGuiKey_G)) {
+                    s.pt = !s.pt;
+                    reset = true;
+                }
+                if (pressed(ImGuiKey_O)) {
+                    s.ppll = false;
+                    s.oit = !s.oit;
+                }
+                if (pressed(ImGuiKey_B))
+                    s.ppll = !s.ppll;
+                if (pressed(ImGuiKey_P))
+                    g.paused = !g.paused;
+                if (pressed(ImGuiKey_1) || pressed(ImGuiKey_2)) {
+                    bool close = pressed(ImGuiKey_2);
+                    c = close ? aim({.4f, 3.45f, 1.9f}, {0, 4.82f, -5}) : Camera{};
+                    s.mask = 7;
+                    s.awake = 1;
+                    s.time = 4;
+                    g.paused = true;
+                    reset = true;
+                }
             }
         }
         mx = x;
         my = y;
-        g.tick(dt);
+        view.controls(r, reset, free);
+        bool hold = view.split && (view.mode == 0 || view.mode == 3);
+        if (!hold || !free)
+            g.tick(dt, view.split);
+        if (g.summon >= 0) {
+            auto draw = ImGui::GetBackgroundDrawList();
+            float bar = H * .085f * smoothstep(0.f, .6f, g.summon) * smoothstep(0.f, .6f, 9.f - g.summon);
+            draw->AddRectFilled({0, 0}, {float(W), bar}, IM_COL32_BLACK);
+            draw->AddRectFilled({0, H - bar}, {float(W), float(H)}, IM_COL32_BLACK);
+        }
         int count = (s.mask & 1) + ((s.mask >> 1) & 1) + ((s.mask >> 2) & 1);
         constexpr auto flags =
             ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove;
         ImVec4 gold(1, .81f, .47f, 1), cyan(.46f, .92f, 1, 1);
-        if (g.hud) {
+        if (g.hud && g.summon < 0) {
             ImGui::SetNextWindowPos({22, 22});
             ImGui::Begin("Status", nullptr, flags);
-            ImGui::TextColored(gold, "星潮遗庭    /    STAR TIDE");
+            ImGui::TextColored(gold, "星潮遗庭    /    F1 帮助");
             if (!free)
                 ImGui::Text("%s    空格跳过", g.film >= 0 ? "自动巡游" : "序章");
             else {
@@ -383,13 +468,18 @@ void play(GLFWwindow *win, int W, int H, bool test) {
                     ImGui::Text("沿石桥靠近水边祭坛");
                 else
                     ImGui::TextColored(cyan, "三火已明    星鳐现身");
-                ImGui::Text("%.0f FPS    %s    %s", io.Framerate, s.pt ? "Path tracing" : "Raster",
-                            s.ppll  ? "PPLL"
-                            : s.oit ? "OIT"
-                                    : "Alpha");
-                if (s.ppll && r.usage[1])
+                if (view.split)
+                    ImGui::Text("V  退出对比    F2  选择算法");
+                else if (view.debug)
+                    ImGui::Text("F2  调试通道");
+                else
+                    ImGui::Text("%.0f FPS    %s    %s", io.Framerate, s.pt ? "Path tracing" : "Raster",
+                                s.ppll  ? "PPLL"
+                                : s.oit ? "OIT"
+                                        : "Alpha");
+                if (r.usage[1])
                     ImGui::TextColored(gold, "链表溢出，请缩小窗口");
-                if (s.pt)
+                if (hold || (!view.split && !view.debug && s.pt))
                     ImGui::Text("%d spp    动画已冻结", r.spp);
             }
             ImGui::End();
@@ -399,8 +489,15 @@ void play(GLFWwindow *win, int W, int H, bool test) {
             ImGui::Begin("Controls", nullptr, flags);
             ImGui::TextColored(cyan, "渲染实验室");
             ImGui::Separator();
+            bool overrideMode = view.split || view.debug;
+            if (overrideMode)
+                ImGui::TextColored(gold, "当前由 F2 对比或调试模式控制");
+            ImGui::BeginDisabled(overrideMode);
             reset |= ImGui::Checkbox("G   路径追踪", &s.pt);
+            ImGui::EndDisabled();
+            ImGui::BeginDisabled(view.split && view.mode == 3);
             reset |= ImGui::Checkbox("面光源采样 + MIS", &s.mis);
+            ImGui::EndDisabled();
             reset |= ImGui::SliderInt("反弹次数", &s.bounces, 1, 6);
             ImGui::SetNextItemWidth(148);
             reset |= ImGui::Combo("光追宽度", &quality,
@@ -408,9 +505,11 @@ void play(GLFWwindow *win, int W, int H, bool test) {
                                   "480 px\0"
                                   "640 px\0");
             ImGui::Separator();
+            ImGui::BeginDisabled(overrideMode);
             if (ImGui::Checkbox("O   加权 OIT", &s.oit))
                 s.ppll = false;
             ImGui::Checkbox("B   逐像素链表参考", &s.ppll);
+            ImGui::EndDisabled();
             ImGui::Checkbox("反转透明物体顺序", &s.reverse);
             ImGui::Checkbox("星鳐、雾与粒子", &s.effects);
             ImGui::SliderFloat("曝光", &s.exposure, .3f, 2.f);
@@ -420,12 +519,9 @@ void play(GLFWwindow *win, int W, int H, bool test) {
                                    "星鳐特写    P 暂停\nF 巡游    R 重置    H 信息\nF12 截图    Esc 退出");
             ImGui::End();
         }
-        int w = s.pt ? 320 + 160 * quality : W, h = s.pt ? std::max(8, H * w / W) : H;
-        if (r.w != w || r.h != h)
-            r.resize(w, h);
-        if (reset)
-            r.spp = 0;
-        r.draw(c, s, W, H);
+        view.render(r, c, s, W, H, quality, reset);
+        if (test && frame == 11 && r.spp != 2)
+            throw std::runtime_error("MIS accumulation");
         if (save)
             capture("results/shot" + std::to_string(++shot) + ".png", W, H);
         ImGui::Render();
@@ -433,9 +529,9 @@ void play(GLFWwindow *win, int W, int H, bool test) {
         if (test && frame == 3)
             capture("results/ui.png", W, H);
         glfwSwapBuffers(win);
-        if (test && frame >= 4 && r.spp != (frame == 5 ? 2 : 1))
+        if (test && frame >= 4 && frame <= 6 && r.spp != (frame == 5 ? 2 : 1))
             throw std::runtime_error("accumulation reset");
-        if (test && frame == 6) {
+        if (test && frame == 16) {
             std::cerr << "interaction test passed\n";
             break;
         }

@@ -1,7 +1,7 @@
 const float PI=3.14159265;
 uniform mat4 vp,invVP;
 uniform vec3 eye;
-uniform int mask;
+uniform int mask,debugView;
 uniform float tm;
 uniform vec2 size;
 const vec3 fires[3]=vec3[](vec3(-2.5,2.39,10),vec3(2.5,2.39,4),vec3(-2.5,2.39,-2));
@@ -57,3 +57,19 @@ vec3 emission(vec4 e){
  return e.xyz;
 }
 
+
+vec3 altarGlow(vec3 pos,bool water){
+ vec3 c=vec3(0);
+ if(mask!=0){
+   float edge=abs(abs(pos.x)-1.45);
+   float glow=exp(-edge*14.)*exp(-abs(pos.y-1.)*2.);
+   if(water)for(int i=0;i<3;i++)if(on(i)){
+     float radius=length(pos.xz-fires[i].xz);
+     glow+=pow(.5+.5*cos(radius*8.-tm*4.),8.)*exp(-radius*.48);
+   }
+   c+=vec3(.08,1.5,2.)*glow;
+   float ring=abs(length(pos.xy-vec2(0,5.6))-4.6)+abs(pos.z+10.);
+   if(bitCount(mask)>=2)c+=vec3(.08,.51,.87)*exp(-ring*.9);
+ }
+ return c;
+}

@@ -29,6 +29,9 @@ void main(){
  if(em.w==2.)c+=vec3(.9,.5,.15)*pow(max(dot(reflect(d,n),sun),0.),12.);
  float ring=abs(length(pos.xy-vec2(0,5.6))-4.6)+abs(pos.z+10.);
  c+=vec3(.73,.31,.11)*exp(-ring*.8);
+ c+=altarGlow(pos,em.w==1.);
+ if(debugView==1){color=vec4(.5+.5*n,1);return;}
+ if(debugView==2){color=vec4(alb,1);return;}
  c+=emission(em);
  color=vec4(fog(c,pos,d),1);
 }
