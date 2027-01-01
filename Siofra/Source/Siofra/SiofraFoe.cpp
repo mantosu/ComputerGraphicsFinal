@@ -12,8 +12,10 @@
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
+#include "Kismet/GameplayStatics.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInterface.h"
+#include "Sound/SoundBase.h"
 
 #define LOCTEXT_NAMESPACE "Siofra"
 
@@ -22,7 +24,14 @@ namespace
 	const FLinearColor Cold(.32f, .70f, 1.f), Violet(.62f, .48f, 1.f);
 	const FLinearColor Gold(1.f, .58f, .22f);
 	const FName Hurt(TEXT("Hurt")), HurtHard(TEXT("HurtHard")), Broken(TEXT("Broken")), Rise(TEXT("Rise")), Notice(TEXT("Wake")), Break(TEXT("Break")), Block(TEXT("Block")),
-		Pierced(TEXT("Pierced")), Slain(TEXT("Slain")), Spine(TEXT("spine_05"));
+		Pierced(TEXT("Pierced")), Slain(TEXT("Slain")), Spine(TEXT("spine_05")), Stabbed(TEXT("Stabbed")), Execute(TEXT("Execute")), Backstab(TEXT("Backstab"));
+	constexpr double SparesFor = 14.;                   // seconds: nobody runs the visitor through again so soon
+
+	bool Rehearses()
+	{
+		static const bool bIs = FParse::Param(FCommandLine::Get(), TEXT("SiofraStabs"));  // ASiofraVisitor::Rehearse()
+		return bIs;
+	}
 	constexpr float Turns = 260.f, TurnsAsleep = 60.f;  // degrees a second, on its way
 
 	const TArray<FSiofraKind>& Kinds()
@@ -119,6 +128,11 @@ bool ASiofraFoe::Become(FName InKind, const FVector& At, float Yaw, int32 InGrou
 			Paint.Add(Slot, M);
 		}
 	}
+	if (InKind == TEXT("Bearer") && Dress(TEXT("Bare")))
+	{
+		// What it will be without the stele is fetched now: when the stele burst the picture stood still for a quarter of a second
+		Keep(Later);
+	}
 	if (!Dress(*InKind.ToString()))
 	{
 		return false;
@@ -181,6 +195,28 @@ void ASiofraFoe::Shed()
 		}
 	}
 	Glow = 6.f;
+	ASiofraOmen::Wave(this, Feet(), 2200.f, 1250.f, 0.f);  // this one only shows that from now on it is another fight
+}
+
+void ASiofraFoe::Smoulder(float DeltaSeconds)
+{
+	ASiofraBits* Bits = Phase == 2 && !IsDead() && !IsHidden() && (bBare || Kind->Name == TEXT("Twin")) ? ASiofraBits::Of(this) : nullptr;
+	if (!Bits)
+	{
+		return;
+	}
+	static const FName Limbs[] = {TEXT("spine_05"), TEXT("spine_05"), TEXT("upperarm_l"), TEXT("upperarm_r"), TEXT("lowerarm_l"), TEXT("lowerarm_r"), TEXT("hand_l"), TEXT("hand_r"), TEXT("head"), TEXT("thigh_l"), TEXT("thigh_r")};
+	const bool bStamps = Doing() == TEXT("Quake") && DoingFor() < 1.33f;
+	for (Embers += FMath::Min(DeltaSeconds, .1f) * (Plan && Acting() ? 95.f : 48.f); Embers >= 1.f; Embers -= 1.f)
+	{
+		const FVector At = GetMesh()->GetBoneLocation(Limbs[FMath::RandHelper(UE_ARRAY_COUNT(Limbs))]) + FMath::VRand() * 15. * Kind->Size;
+		Bits->Burst(ESiofraBit::Star, At, FVector::UpVector * .8, 1, 105.f, 1.25f);
+		if (bStamps)
+		{
+			const FVector Out = FRotator(0., FMath::FRandRange(0.f, 360.f), 0.).Vector();
+			Bits->Burst(ESiofraBit::Star, Feet() + Out * FMath::FRandRange(160.f, 520.f) + FVector(0., 0., 8.), -Out * 1.1 + FVector::UpVector * .25, 1, 420.f, 1.5f);
+		}
+	}
 }
 
 void ASiofraFoe::Again()
@@ -198,7 +234,9 @@ void ASiofraFoe::Again()
 		Core = Own ? Cast<UMaterialInstanceDynamic>(Own->Get()) : nullptr;
 	}
 	GoneFor = AshDue = 0.f;
-	bBare = bFinished = bDreamWalks = false;
+	bBare = bFinished = bFromBehind = bRuns = bDreamWalks = false;
+	HeldLeft = StabIn = 0.f;
+	StabbedAt = -100.;
 	const bool bCameHome = Mood == EMood::Home && !bDead;  // before everybody's eyes: it only falls asleep again
 	Awaits.Reset();
 	DreamLeft = FMath::FRandRange(0.f, 3.f);
@@ -277,7 +315,7 @@ int32 ASiofraFoe::Striking() const
 	for (const ASiofraBody* Each : Everybody())
 	{
 		const ASiofraFoe* Foe = Cast<ASiofraFoe>(Each);
-		Count += Foe && Foe != this && !Foe->IsDead() && Foe->Plan && Foe->Acting();
+		Count += Foe && Foe != this && !Foe->IsDead() && ((Foe->Plan && Foe->Acting()) || Foe->IsKilling());
 	}
 	return Count;
 }
@@ -456,6 +494,206 @@ bool ASiofraFoe::Offers(const FVector& To) const
 	return (Way.GetSafeNormal2D() | GetActorForwardVector()) > .57 && FVector::Dist2D(To, Chest()) < 150. + 1.1 * Wide();
 }
 
+// ---------------------------------------------------------------- the back of it, and the back of the visitor
+ASiofraFoe::FKneels ASiofraFoe::Turned() const
+{
+	const FName Name = Kind ? Kind->Name : NAME_None;
+	return Name == TEXT("Bearer") ? FKneels{TEXT("RiposteHigh"), 230.f, 5.f, -3.f} : Name == TEXT("Twin") ? FKneels{TEXT("RiposteHigh"), 175.f, 3.f, -2.f} : FKneels{TEXT("RiposteBack"), 181.f, 3.f, 0.f};
+}
+
+bool ASiofraFoe::ShowsBack(const FVector& To) const
+{
+	if (!Kind || IsDead() || IsHidden() || bOpen || HeldLeft > 0.f || Mood == EMood::Lie || !Has(Stabbed) || GetWorld()->GetTimeSeconds() - StabbedAt < (IsGreat() ? 10. : 3.5))
+	{
+		return false;
+	}
+	const FVector Way = To - GetActorLocation();
+	if ((Way.GetSafeNormal2D() | GetActorForwardVector()) > -.6 || Way.Size2D() > 130. + 1.1 * Wide())
+	{
+		return false;
+	}
+	const FName Is = Doing();
+	if (!Acting() || Is == Notice || Is == Block || Is == Hurt)
+	{
+		return true;
+	}
+	if (Is == HurtHard || Is == Broken || Is == Rise || Is == Break || Is == Pierced || Is == Stabbed || IsKilling())
+	{
+		return false;
+	}
+	// Not while it leaps or whirls about, but before a stroke has begun to cut and after it is over
+	const FSiofraMoveTime* Does_ = Does();
+	return Does_ && (Does_->NumHits == 0 || DoingFor() > Does_->Hits[Does_->NumHits - 1].To + .05f || (!IsGreat() && DoingFor() < Does_->Hits[0].From - .2f));
+}
+
+void ASiofraFoe::Seize(float Yaw)
+{
+	Plan = nullptr;
+	HeldLeft = 1.1f;
+	Awaits = Yaw;
+	StopDoing(.15f);
+	GetCharacterMovement()->StopMovementImmediately();
+	GetCharacterMovement()->bOrientRotationToMovement = false;
+}
+
+bool ASiofraFoe::IsKilling() const
+{
+	return !IsDead() && (Doing() == Execute || Doing() == Backstab);
+}
+
+/** From final_check.py backs, for the heights in KILLS of foe_rig.py. */
+float ASiofraFoe::Reaches(bool bBehind) const
+{
+	const FName Name = bBare ? FName(TEXT("Bare")) : Kind ? Kind->Name : NAME_None;
+	const auto Of = [bBehind](float Down, float Back) { return bBehind ? Back : Down; };
+	return Name == TEXT("Drag") ? Of(241.f, 239.f) : Name == TEXT("Lamp") ? Of(207.f, 204.f) : Name == TEXT("Pole") ? Of(327.f, 326.f) : Name == TEXT("Slab") ? Of(179.f, 176.f)
+		: Name == TEXT("Twin") ? Of(268.f, 269.f) : Name == TEXT("Bearer") ? Of(515.f, 518.f) : Of(262.f, 265.f);
+}
+
+bool ASiofraFoe::Seizes(ASiofraVisitor& Visitor, bool bBehind)
+{
+	const FName Move = bBehind ? Backstab : Execute;
+	if (!Has(Move) || Mood != EMood::Hunt || bOpen || Visitor.IsDead() || !Visitor.IsArmed() || !Visitor.bMayMove || Visitor.IsMarked() || Visitor.IsSeized() || (Rehearses() && !bMayWake))
+	{
+		return false;
+	}
+	if (!Rehearses() && GetWorld()->GetTimeSeconds() - Visitor.LastRunThrough < SparesFor)
+	{
+		return false;
+	}
+	const FVector To = Visitor.GetActorLocation() - GetActorLocation();
+	const double Off = To.Size2D() - Reaches(bBehind);
+	if (Off < -170. * Kind->Size || Off > (bBehind ? 90. : 210.) * Kind->Size || FMath::Abs(Visitor.Feet().Z - Feet().Z) > 45. || FMath::Abs(FMath::FindDeltaAngleDegrees(GetActorRotation().Yaw, To.Rotation().Yaw)) > 60.)
+	{
+		return false;
+	}
+	const double Facing = To.GetSafeNormal2D() | Visitor.GetActorForwardVector();  // 1: it sees their back
+	if (bBehind)
+	{
+		if (Facing < .7 || Visitor.IsUntouchable() || Visitor.Doing() == HurtHard)
+		{
+			return false;
+		}
+		if (StabIn > 0.f)
+		{
+			return false;
+		}
+		StabIn = 2.2f;
+		if (!Rehearses() && FMath::FRand() > .6f)
+		{
+			return false;
+		}
+	}
+	else
+	{
+		if (!Visitor.IsDown() || Facing > .2 || FallsSeen == Visitor.Falls)
+		{
+			return false;
+		}
+		// What it was doing it may leave, once the last of its strokes is over
+		const FSiofraMoveTime* Does_ = Does();
+		if (Acting() && !(Plan && Does_ && Does_->NumHits && DoingFor() > Does_->Hits[Does_->NumHits - 1].To + .08f))
+		{
+			return false;
+		}
+		FallsSeen = Visitor.Falls;  // once for every fall
+		if (!Rehearses() && FMath::FRand() > (IsGreat() ? .5f : .6f))
+		{
+			return false;
+		}
+	}
+	FHitResult Hit;
+	if (GetWorld()->LineTraceSingleByObjectType(Hit, Heart(), Visitor.Heart(), FCollisionObjectQueryParams(ECC_WorldStatic), FCollisionQueryParams(SCENE_QUERY_STAT(SiofraKill), false, this)))
+	{
+		return false;
+	}
+	Plan = nullptr;
+	Stage_ = 0;
+	bRuns = false;
+	Do(Move, .12f);
+	Visitor.Mark(*this, bBehind);
+	if (ASiofraBits* Bits = ASiofraBits::Of(this))
+	{
+		Bits->Sound(IsGreat() ? TEXT("GruntBig") : TEXT("Grunt"), Heart(), 1.f, .85f);  // one hears it coming
+		Bits->Flash(Chest() + GetActorForwardVector() * 30. * Kind->Size, Phase == 2 ? Violet : Cold, 2.5f);
+	}
+	return true;
+}
+
+/** The blade goes in at .62 s, deeper at 1.03 and out again at 1.5, as in the clips of the visitor. */
+void ASiofraFoe::Kill(float DeltaSeconds, ASiofraVisitor& Visitor)
+{
+	const bool bBehind = Doing() == Backstab;
+	const float T = DoingFor();
+	const FVector To = Visitor.GetActorLocation() - GetActorLocation(), Way = To.GetSafeNormal2D();
+	// Where they should be apart by now
+	const double Off = To.Size2D() - (Reaches(bBehind) - WayAt(T) * Stretch);
+	const bool bThere = Visitor.IsArmed() && Visitor.bMayMove && !Visitor.IsDead() &&(bBehind ? !Visitor.IsUntouchable() && (Way | Visitor.GetActorForwardVector()) > .5 : Visitor.Doing() == HurtHard);
+	if (T < .55f)
+	{
+		Aim = static_cast<float>(To.Rotation().Yaw);
+		constexpr float Until = .50f;
+		if (bThere && T < Until)
+		{
+			// The feet make up for what is missing; whoever runs away from it is faster
+			const double Most = 560. * Kind->Size * DeltaSeconds, Shift = FMath::Clamp(Off * FMath::Min(1.f, DeltaSeconds / FMath::Max(Until - T, .001f) * 1.6f), -Most, Most);
+			FVector At = GetActorLocation() + Way * Shift;
+			float Height;
+			if (MayStandAt(At + FVector(0., 0., 60. - Tall())) && FloorAt(At, Height) && FMath::Abs(Height - Feet().Z) < 45.)
+			{
+				At.Z = Height + Tall() + 2.;
+				SetActorLocation(At, false, nullptr, ETeleportType::TeleportPhysics);
+			}
+		}
+	}
+	const bool bHolds = bThere || bRuns;
+	Lifted = FMath::FInterpTo(Lifted, bHolds && T < 1.5f ? FMath::Clamp(static_cast<float>(Visitor.Feet().Z - Feet().Z), -25.f, 25.f) : 0.f, DeltaSeconds, 8.f);
+	ASiofraBits* Bits = ASiofraBits::Of(this);
+	const auto Reaches_ = [&](int32 Step_, float Second) { return Stage_ == Step_ && T >= Second && ++Stage_; };
+	if (Reaches_(0, .46f) && Bits)
+	{
+		Bits->Sound(TEXT("SwingBig"), Heart(), 1.f);
+	}
+	if (Reaches_(1, .625f))
+	{
+		const double Turned_ = FMath::Abs(FMath::FindDeltaAngleDegrees(GetActorRotation().Yaw, To.Rotation().Yaw));
+		bRuns = bThere && FMath::Abs(Off) < 75. * Kind->Size && Turned_ < 22.;
+		UE_CLOG(Visitor.bAlone, LogTemp, Display, TEXT("SIOFRA %s of %s %s: %.0f cm off, %.0f degrees, the visitor %s"), *Doing().ToString(), bBare ? TEXT("Bare") : *Kind->Name.ToString(), bRuns ? TEXT("goes in") : TEXT("misses"), Off, Turned_, *Visitor.Doing().ToString());
+		if (bRuns)
+		{
+			Visitor.RunThrough(*this, bBehind, Harm * (bBehind ? 1.9f : 2.4f));
+		}
+	}
+	if (!bRuns && T > .74f)
+	{
+		// Into the air: it stands there open for a moment
+		StopDoing(.35f);
+		Rests = FMath::FRandRange(.9f, 1.4f);
+		Lifted = 0.f;
+		return;
+	}
+	if (Reaches_(2, 1.03f))
+	{
+		if (FVector Hilt, End; Visitor.bAlone && Blade(false, Hilt, End))
+		{
+			UE_LOG(LogTemp, Display, TEXT("SIOFRA the blade of %s passes %.0f cm from the middle of their chest, %.0f cm of it behind that"), bBare ? TEXT("Bare") : *Kind->Name.ToString(), FMath::PointDistToSegment(Visitor.Chest(), Hilt, End), (End - Visitor.Chest()) | (End - Hilt).GetSafeNormal());
+		}
+		Visitor.Driven();
+		HoldStill(.06f);
+	}
+	if (Reaches_(3, 1.5f))
+	{
+		Visitor.TornOut();
+	}
+	if (MayDo())
+	{
+		bRuns = false;
+		Lifted = 0.f;
+		StopDoing(.25f);
+		Rests = FMath::FRandRange(.8f, 1.5f);
+	}
+}
+
 void ASiofraFoe::Measure(const ASiofraVisitor& Visitor)
 {
 	const FSiofraMoveTime* Does_ = Does();
@@ -480,9 +718,8 @@ void ASiofraFoe::Driven()
 {
 	if (ASiofraBits* Bits = ASiofraBits::Of(this))
 	{
-		const FVector Ahead = GetActorForwardVector();
-		Bits->Gush(Chest() - Ahead * 12., -Ahead + FVector::UpVector * .12, 250.f * FMath::Sqrt(Kind->Size), 62.f, 2, .25f);
-		Bits->Sound(TEXT("Pierce"), Chest(), 1.f);
+		const FVector Ahead = GetActorForwardVector() * (bFromBehind ? -1. : 1.);
+		Bits->Gush(Chest() - Ahead * 12., -Ahead + FVector::UpVector * .12, 250.f * FMath::Sqrt(Kind->Size), 62.f, 2, .25f);  // it has been heard already when the blade went in
 	}
 }
 
@@ -491,11 +728,12 @@ void ASiofraFoe::TornOut()
 	Awaits.Reset();
 	if (ASiofraBits* Bits = ASiofraBits::Of(this))
 	{
-		const FVector Ahead = GetActorForwardVector(), Aside_ = GetActorRightVector();
+		const double To = bFromBehind ? -1. : 1.;  // towards whoever draws the blade
+		const FVector Ahead = GetActorForwardVector() * To, Aside_ = GetActorRightVector() * To;
 		// After the blade, the way it is drawn: a little to the side of whoever draws it, or they would hide it
 		Bits->Gush(Chest() + Ahead * 12., Ahead * .75 + FVector::UpVector * .42 - Aside_ * .55, 300.f * FMath::Sqrt(Kind->Size), 84.f, 5, .38f);
 		Bits->Bleed(GetMesh(), Spine, Chest() + Ahead * 10., Ahead * .8 + FVector::UpVector * .55 - Aside_ * .35, 1.7f, 135.f * FMath::Sqrt(Kind->Size), 30.f);
-		Bits->Sound(TEXT("Tear"), Chest(), 1.f);
+		Bits->Plain(TEXT("PullOut"));
 	}
 }
 
@@ -508,6 +746,10 @@ void ASiofraFoe::Recall(FName Move)
 
 bool ASiofraFoe::Choose(double Away)
 {
+	if (Rehearses())
+	{
+		return false;
+	}
 	const int32 Others = Striking();
 	const int32 AtOnce = 2 - (Group < 10);  // in the reeds, where one learns it, they wait for each other
 	if (!IsGreat() && Others >= AtOnce)
@@ -559,6 +801,7 @@ void ASiofraFoe::Think(float DeltaSeconds)
 	}
 	MoodFor += DeltaSeconds;
 	Rests -= DeltaSeconds;
+	StabIn -= DeltaSeconds;
 	const FVector To = Visitor->GetActorLocation() - GetActorLocation();
 	const double Away = To.Size2D() - Visitor->Wide() * .5;
 	const float Yaw = To.Rotation().Yaw;
@@ -570,6 +813,28 @@ void ASiofraFoe::Think(float DeltaSeconds)
 			Awaits.Reset();
 			Do(Rise, .15f);
 		}
+		return;
+	}
+	if (HeldLeft > 0.f)
+	{
+		// Somebody stands behind it with the blade drawn back
+		HeldLeft -= DeltaSeconds;
+		if (Awaits && HeldLeft > 0.f)
+		{
+			TurnTo(*Awaits, 420.f, DeltaSeconds);
+			return;
+		}
+		HeldLeft = 0.f;
+		Awaits.Reset();
+	}
+	if (IsKilling())
+	{
+		Kill(DeltaSeconds, *Visitor);
+		return;
+	}
+	Lifted = 0.f;
+	if (!bOpen && Seizes(*Visitor, false))
+	{
 		return;
 	}
 	if (bOpen)
@@ -676,10 +941,13 @@ void ASiofraFoe::Think(float DeltaSeconds)
 	}
 
 	// ---- after the visitor
-	if (Visitor->IsDead() || (!IsGreat() && (FVector::Dist2D(Visitor->GetActorLocation(), Post) > 5200. || FMath::Abs(To.Z) > 900.)))
+	// The bearer is walled in with whoever has come to it. All the others can be run away from, the keeper of the steles too: then its bar and the music of its fight go with it
+	const bool bLets = Kind->Name != TEXT("Bearer");
+	const double Leash = IsGreat() ? 4300. : 5200.;
+	if (Visitor->IsDead() || (bLets && (FVector::Dist2D(Visitor->GetActorLocation(), Post) > Leash || FMath::Abs(To.Z) > 900.)))
 	{
 		Lost += DeltaSeconds;
-		if (Lost > 1.6f && !IsGreat())
+		if (Lost > 1.6f && bLets && (!IsGreat() || !Visitor->IsDead()))
 		{
 			Mood = EMood::Home;
 			MoodFor = 0.f;
@@ -697,10 +965,14 @@ void ASiofraFoe::Think(float DeltaSeconds)
 	}
 	const FVector Goal = Around(Visitor->GetActorLocation());
 	// Whoever was just hit gets a breath to roll away or to drink; else a pack would hold them down until they are dead
-	const bool bSpares = !IsGreat() && GetWorld()->GetTimeSeconds() - Visitor->LastHurt < 1.3;
+	const bool bSpares = (!IsGreat() && GetWorld()->GetTimeSeconds() - Visitor->LastHurt < 1.3) || Visitor->IsSeized();
 	if (IsGreat() && Visitor->Acting() && Visitor->Doing() == TEXT("Drink") && Visitor->DoingFor() > .25f)
 	{
 		Rests = FMath::Min(Rests, 0.f);  // whoever drinks before its eyes does not do so in peace
+	}
+	if (Rests <= 0.f && !bSpares && bSighted && Seizes(*Visitor, true))
+	{
+		return;
 	}
 	if (Rests <= 0.f && !bSpares && bSighted && FMath::Abs(FMath::FindDeltaAngleDegrees(GetActorRotation().Yaw, static_cast<double>(Yaw))) < 55. && FMath::Abs(To.Z) < 170. + Tall() && Choose(Away))
 	{
@@ -768,7 +1040,8 @@ void ASiofraFoe::Tick(float DeltaSeconds)
 			Sink(DeltaSeconds);
 		}
 		Shine(DeltaSeconds);
-		ShownHealth = GetWorld()->GetTimeSeconds() - LastHurt > .9 ? FMath::FInterpConstantTo(ShownHealth, Health / MaxHealth, DeltaSeconds, .7f) : ShownHealth;
+		Smoulder(DeltaSeconds);
+		ShownHealth =GetWorld()->GetTimeSeconds() - LastHurt > .9 ? FMath::FInterpConstantTo(ShownHealth, Health / MaxHealth, DeltaSeconds, .7f) : ShownHealth;
 	}
 	Super::Tick(DeltaSeconds);
 	HearSteps(.55f * Kind->Size, false);
@@ -782,6 +1055,10 @@ void ASiofraFoe::Shine(float DeltaSeconds)
 	if (!IsDead() && Plan && Acting())
 	{
 		Want = MayChain() ? 1.f : 3.4f;
+	}
+	if (IsKilling() && DoingFor() < 1.6f)
+	{
+		Want = 4.2f;
 	}
 	if (bOpen)
 	{
@@ -816,6 +1093,11 @@ void ASiofraFoe::Shine(float DeltaSeconds)
 /** What is dead is mud again: it sinks into the ground while the last motes rise from it. */
 void ASiofraFoe::Sink(float DeltaSeconds)
 {
+	if (Doing() == Stabbed && DoingFor() > .92f)
+	{
+		Do(TEXT("Death"), .16f);  // the blade in its back held it up so far
+		DeadFor = FMath::Min(DeadFor, .3f);
+	}
 	const float Before = DeadFor;
 	DeadFor += DeltaSeconds;
 	if (IsGreat())
@@ -937,6 +1219,12 @@ bool ASiofraFoe::Take(ASiofraBody* From, const FSiofraBlow& Given)
 		Blow.Harm = 0.f;
 	}
 	bFinished = Blow.bFinal;
+	bFromBehind = Blow.bFinal && Blow.bBehind;
+	if (Blow.bFinal)
+	{
+		HeldLeft = 0.f;
+		StabbedAt = bFromBehind ? GetWorld()->GetTimeSeconds() : StabbedAt;
+	}
 	if (!Super::Take(From, Blow))
 	{
 		return false;
@@ -957,7 +1245,7 @@ bool ASiofraFoe::Take(ASiofraBody* From, const FSiofraBlow& Given)
 			Bits->Gush(Blow.Where - Towards * 12., Blow.Way + Up * .06, 350.f * FMath::Sqrt(Kind->Size), 88.f * FMath::Sqrt(Kind->Size), 4, .20f);
 			Bits->Bleed(GetMesh(), Spine, Blow.Where - Towards * 12., -Towards + Up * .15, .80f, 120.f, 27.f);
 			Bits->Flash(Blow.Where + Towards * 30., Gold, 4.5f);
-			Bits->Sound(TEXT("Execute"), Blow.Where, 1.f);
+			Bits->Plain(TEXT("Thrust"));
 		}
 		else
 		{
@@ -983,6 +1271,13 @@ bool ASiofraFoe::Take(ASiofraBody* From, const FSiofraBlow& Given)
 	{
 		bOpen = false;
 		Plan = nullptr;
+		if (bFromBehind)
+		{
+			Awaits.Reset();
+			Do(Stabbed, .05f);
+			Rests = FMath::FRandRange(.2f, .5f);
+			return true;
+		}
 		Poise = MaxPoise;
 		Do(Pierced, .05f);
 		return true;
@@ -1000,6 +1295,10 @@ bool ASiofraFoe::Take(ASiofraBody* From, const FSiofraBlow& Given)
 			{
 				Bits->Sound(TEXT("RoarBig"), Heart(), 1.f);
 			}
+		}
+		if (Kind->Name == TEXT("Twin"))
+		{
+			ASiofraOmen::Wave(this, Feet(), 1500.f, 1000.f, 0.f, .5f);  // the bearer has its own when the stele bursts
 		}
 		return true;
 	}
@@ -1026,9 +1325,13 @@ bool ASiofraFoe::Take(ASiofraBody* From, const FSiofraBlow& Given)
 		{
 			Visitor->Quake(.75f);
 		}
+		if (USoundBase* Sound = LoadObject<USoundBase>(nullptr, TEXT("/Game/Journey/Sounds/S_Stagger0")))
+		{
+			UGameplayStatics::PlaySound2D(this, Sound);
+			UE_LOG(LogTemp, Display, TEXT("SIOFRA %s is beaten open, with a sound of %.2f s"), *Kind->Name.ToString(), Sound->GetDuration());
+		}
 		if (Bits)
 		{
-			Bits->Sound(TEXT("Break"), Heart(), 1.f);
 			Bits->Flash(Heart() + Towards * 40., Gold, 5.f);
 			Bits->Burst(ESiofraBit::Spark, Heart(), Towards * .4 + FVector::UpVector * .4, 46, 620.f, 1.2f);
 		}
@@ -1056,7 +1359,13 @@ void ASiofraFoe::Die()
 	Super::Die();
 	if (bFinished)
 	{
-		Do(Slain, .05f);  // it hangs on the blade until that is torn out
+		Do(bFromBehind ? Stabbed : Slain, .05f);  // it hangs on the blade until that is torn out
+	}
+	// The stroke that kills is heard straight and always the same, whoever it was
+	if (USoundBase* Sound = LoadObject<USoundBase>(nullptr, TEXT("/Game/Journey/Sounds/S_Kill0")))
+	{
+		UGameplayStatics::PlaySound2D(this, Sound);
+		UE_LOG(LogTemp, Display, TEXT("SIOFRA %s is killed, with a sound of %.2f s"), *Kind->Name.ToString(), Sound->GetDuration());
 	}
 	if (ASiofraBits* Bits = ASiofraBits::Of(this))
 	{

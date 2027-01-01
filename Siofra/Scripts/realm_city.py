@@ -539,28 +539,25 @@ def raft():
     return rp.merge(parts)
 
 
-def stones():
-    """What goes round under the dish while it floats: a ring of the same stone, long broken, with gaps in it, and splinters that have stayed with it."""
-    rng = np.random.default_rng(31)
-    pile = Pile(31)
-    parts = []
-    g = 0.
-    while g < 2 * np.pi - .12:
-        wide = rng.uniform(.14, .34)
-        mid, r, z = g + wide / 2, 418 + rng.normal(0, 7), -176 + rng.normal(0, 9)
-        if rng.random() < .80:
-            e = np.linspace(mid + wide / 2, mid - wide / 2, 9)
-            line = np.stack([r * np.cos(e), r * np.sin(e), z + rng.normal(0, 7) * np.linspace(-1, 1, 9)], 1)
-            out = np.stack([np.cos(e), np.sin(e), 0 * e], 1)
-            prof = [(-24, -20), (14, -20), (22, -13), (24, -4), (19, 0), (24, 4), (22, 13), (14, 20), (-24, 20)]
-            closed = prof + [(-24, -20)]
-            parts += ms.run(line, out, closed, rng, 400., 1.)
-            parts += [(p, tri, np.stack([np.full(len(p), .92), 0 * p[:, 2]], 1)) for p, tri, _ in ms.run(line + 19 * out, out, ms.BAR, rng, 400., .26, worn=.2)]
-        g += wide + rng.uniform(.03, .10)
-    for _ in range(46):
-        a, r = rng.uniform(0, 2 * np.pi), rng.uniform(330, 462)
-        pile.add(rng.uniform((9, 7, 5), (34, 24, 18)), (r * np.cos(a), r * np.sin(a), -205 + rng.normal(0, 34)), ct.tilt(*rng.uniform(0, 360, 3)))
-    return rp.merge(parts + [pile.mesh(3.)])
+def plate():
+    """The stone in the middle of the dish that sinks when somebody steps on it (ASiofraKeeper::Ride()): a round slab, eleven centimetres over the floor as long as nobody does.
+    Cut into it, with light in the cuts: two rings, and between them the way of a star that falls, four times, one for every tail."""
+    rng = np.random.default_rng(41)
+    up = np.array((0, 0, 1.))
+    parts = [rp.lath([(53, -14), (53, 7), (50, 10.3), (45, 11), (0, 11)], 72, .25, 9.)]
+
+    def cut(line, size, stone=300.):
+        return [(p, tri, np.stack([np.full(len(p), .95), p[:, 0] / 100], 1)) for p, tri, _ in ms.run(line, up, ms.BAR, rng, stone, size, worn=.1)]
+    for r in (13., 41.):
+        g = np.linspace(0, -2 * np.pi, 97)
+        parts += cut(np.stack([r * np.cos(g), r * np.sin(g), np.full(97, 10.4)], 1), .15)
+    for k in range(4):
+        t = np.linspace(0, 1, 24)
+        g, r = k * np.pi / 2 - 1.15 * t, 16 + 21 * t ** .8
+        parts += cut(np.stack([r * np.cos(g), r * np.sin(g), np.full(24, 10.4)], 1), .15)
+        p, tri = rp.lath([(3.4, 10.6), (3.0, 11.6), (0, 12.2)], 16, 0.)
+        parts.append((p + (r[-1] * np.cos(g[-1]), r[-1] * np.sin(g[-1]), 0), tri, np.stack([np.full(len(p), .95), p[:, 0] / 100], 1)))
+    return rp.merge(parts)
 
 
 def well(deep=2350.):
@@ -600,7 +597,7 @@ def berth():
     return pile.mesh(3., .8, .3)
 
 
-MOVES = dict(SM_LiftRaft=raft,SM_LiftStones=stones)   # for the keeper (SiofraKeeper.cpp), not for the level
+MOVES = dict(SM_LiftRaft=raft, SM_LiftPlate=plate)  # for the keeper (SiofraKeeper.cpp), not for the level
 MESHES = dict(SM_PropCityDiscGate=disc_gate, SM_PropCityWell=well, SM_PropCityBerth=berth,SM_PropCitySpanA=lambda: span(3), SM_PropCitySpanB=lambda: span(11, .75), SM_PropCityBellA=lambda: bell_house(4, 4900.), SM_PropCityBellB=lambda: bell_house(9, 3400., 640.),
               SM_PropCityRing=lambda: tide_ring(6), SM_PropCityFrontA=lambda: front(5, 5), SM_PropCityFrontB=lambda: front(12, 3, 5), SM_PropCityFrontC=lambda: front(12, 2, 5), SM_PropCityQuay=quay,
               SM_PropCityReedA=lambda: reed_column(1.), SM_PropCityReedB=lambda: reed_column(4., 1500., 118., False),

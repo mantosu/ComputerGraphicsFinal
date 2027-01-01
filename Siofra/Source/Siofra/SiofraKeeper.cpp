@@ -2,6 +2,7 @@
 
 #include "SiofraBits.h"
 #include "SiofraFoe.h"
+#include "SiofraPad.h"
 #include "SiofraRealm.h"
 #include "SiofraVisitor.h"
 
@@ -15,6 +16,8 @@
 #include "Kismet/GameplayStatics.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInterface.h"
+#include "ProceduralMeshComponent.h"
+#include "Sound/SoundBase.h"
 
 #define LOCTEXT_NAMESPACE "Siofra"
 
@@ -29,6 +32,8 @@ namespace
 	constexpr float MistHigh = 960.f, MistWide = 330.f, RootsDeep = 1300.f;  // the doorway of disc_gate() in realm_city.py; MistWide: to each side
 	constexpr float RaftWide = 470.f;        // raft() in realm_city.py: its radius
 	constexpr float LiftSlow = 265.f, LiftFast = 440.f;  // cm a second: in the shaft, and below it under the open sky
+	constexpr float PlateWide = 62.f, PlateSinks = 6.f;  // plate() in realm_city.py: its radius and half a foot, and how far it gives way
+	constexpr float PlateHolds = .3f;                    // seconds one has to stand on it: who only runs across it does not set out
 	constexpr float Closes = 1.5f, Opens = 1.75f;        // seconds of a rest: until all is dark, and until the screen of the lamp comes up
 
 	/** Which lamp of now each of the first eighteen is: itself, or the last one before it that still stands. */
@@ -111,6 +116,8 @@ void ASiofraKeeper::Begin(ASiofraVisitor* Who, bool bInQuiet, bool bAfresh)
 		Saved->Row = 1;
 	}
 	LastRest = Saved->LastLamp;
+	Visitor->bHasCleaver = (Saved->Arms & 1) != 0;
+	Visitor->Wield(Saved->Wields);
 	bTwinTold = (Saved->Greats & 1) != 0;
 
 	for (const SiofraRealm::FSpot& Each : SiofraRealm::Lamps())
@@ -305,6 +312,38 @@ void ASiofraKeeper::Raise(int32 Index, const ASiofraFoe& Fallen)
 	UE_LOG(LogTemp, Display, TEXT("SIOFRA a sword rises %.0f cm from where %s fell, %.0f cm from the visitor"), FVector::Dist2D(L.At, Fell), *Fallen.What()->Name.ToString(), FVector::Dist2D(L.At, Stands));
 }
 
+void ASiofraKeeper::Leave(const FLamp& Beside)
+{
+	// To one side of the lamp, not between it and whoever rests there
+	FVector Place = Beside.At;
+	for (const double Turn : {90., -90., 60., -60., 35., -35., 0., 120., -120.})
+	{
+		const FVector To = Beside.At + FRotator(0., Beside.Yaw + Turn, 0.).Vector() * 150.;
+		const FVector Floor(To.X, To.Y, Height(To));
+		FHitResult Hit;
+		if (FMath::Abs(Floor.Z - Beside.At.Z) < 55. && !GetWorld()->SweepSingleByObjectType(Hit, Floor + FVector(0., 0., 95.), Floor + FVector(0., 0., 96.), FQuat::Identity, FCollisionObjectQueryParams(ECC_WorldStatic), FCollisionShape::MakeSphere(45.f)))
+		{
+			Place = Floor;
+			break;
+		}
+	}
+	if (Place == Beside.At)
+	{
+		Place += FRotator(0., Beside.Yaw + 90., 0.).Vector() * 110.;  // no room anywhere: it must not be lost for that
+		Place.Z = Height(Place);
+	}
+	Weapon.At = Place;
+	Weapon.bTaken = false;
+	Weapon.Piece = Put(TEXT("SM_Cleaver"), Place, Beside.Yaw, 1.f, false);
+	Weapon.Light = Shine(Place + FVector(30., 0., 95.), Cold, 520.f, 560.f);
+	if (ASiofraBits* Bits = ASiofraBits::Of(this))
+	{
+		Bits->Burst(ESiofraBit::Mote, Place + FVector(0., 0., 60.), FVector::UpVector * .6, 40, 180.f, 1.1f);
+		Bits->Flash(Place + FVector(0., 0., 70.), Cold, 2.f);
+	}
+	UE_LOG(LogTemp, Display, TEXT("SIOFRA the Wakecleaver stands in the ground, %.0f cm from the lamp"), FVector::Dist2D(Place, Beside.At));
+}
+
 bool ASiofraKeeper::IsFalling(FVector& Where) const
 {
 	for (const ASiofraFoe* Foe : {Twin.Get(), Bearer.Get()})
@@ -339,7 +378,17 @@ void ASiofraKeeper::Hang()
 	Lift.Yaw = Top->Yaw;
 	Lift.At = FVector(Top->X, Top->Y, Lift.Top);
 	Lift.Raft = Put(TEXT("SM_LiftRaft"), Lift.At, Lift.Yaw, 1.f, true);
-	Lift.Stones = Put(TEXT("SM_LiftStones"), Lift.At, Lift.Yaw, 1.f, false);
+	Lift.Plate = Put(TEXT("SM_LiftPlate"), Lift.At, Lift.Yaw, 1.f, true);
+	Lift.Tails = NewObject<UProceduralMeshComponent>(this);
+	Lift.Tails->SetupAttachment(RootComponent);
+	Lift.Tails->SetUsingAbsoluteLocation(true);
+	Lift.Tails->SetUsingAbsoluteRotation(true);
+	Lift.Tails->SetUsingAbsoluteScale(true);
+	Lift.Tails->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	Lift.Tails->SetCastShadow(false);
+	Lift.Tails->SetVisibleInRayTracing(false);
+	Lift.Tails->RegisterComponent();
+	Lift.Tails->SetMaterial(0, LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Journey/Fight/Materials/M_LiftTail")));
 	Lift.Light = Shine(Lift.At - FVector(0., 0., 330.), Cold, 700.f, 1500.f);  // from below: it is what holds the dish up
 	Ride(0.f);
 }
@@ -356,11 +405,122 @@ bool ASiofraKeeper::WaitsAbove(FVector& Middle) const
 	return !Lift.Going && Lift.At.Z > Lift.Foot + 1.f && IsOnRaft();
 }
 
+void ASiofraKeeper::SetOut()
+{
+	Lift.Going = Lift.At.Z > Lift.Foot + 1.f ? -1 : 1;
+	Lift.Speed = Lift.Rumbles = 0.f;
+	Visitor->GoTo.Reset();
+	Visitor->Quake(.3f);
+	if (ASiofraBits* Bits = ASiofraBits::Of(this))
+	{
+		Bits->Sound(TEXT("Lift"), Lift.At + FVector(0., 0., 300.), .9f, .85f);
+	}
+	UE_LOG(LogTemp, Display, TEXT("SIOFRA the raft goes %s"), Lift.Going < 0 ? TEXT("down") : TEXT("up"));
+}
+
+void ASiofraKeeper::Press(float DeltaSeconds)
+{
+	const double Off = FVector::Dist2D(Visitor->Feet(), Lift.At);
+	const bool bOn = Off < PlateWide && IsOnRaft();
+	Lift.bArmed |= Off > PlateWide + 30.f && !Lift.Going;
+	// The test walk only goes down with it, or it would go up and down for ever
+	const bool bMay = Lift.bArmed && !Lift.Going && Doing == EDoing::Nothing && !Visitor->IsDead() && !bQuiet && !InFight() && !(bAlone && Lift.At.Z <= Lift.Foot + 1.f);
+	if (bOn && bMay && Lift.Pressed == 0.f)
+	{
+		if (ASiofraBits* Bits = ASiofraBits::Of(this))
+		{
+			Bits->Sound(TEXT("Slam"), Lift.At, .30f, 1.5f);
+		}
+	}
+	Lift.Pressed = bOn && bMay ? Lift.Pressed + DeltaSeconds : 0.f;
+	Lift.Sunk = FMath::FInterpConstantTo(Lift.Sunk, bOn || Lift.Going ? 1.f : 0.f, DeltaSeconds, 1.f / PlateHolds);
+	if (Lift.Pressed > PlateHolds)
+	{
+		Lift.Pressed = 0.f;
+		Lift.bArmed = false;
+		SetOut();
+	}
+}
+
+void ASiofraKeeper::Trail(float DeltaSeconds)
+{
+	constexpr float Most = 95.f;  // grains a second from each of the four places, at full speed
+	Lift.Due = Lift.Going ? Lift.Due + Most * FMath::Min(DeltaSeconds, .1f) * FMath::Min(Lift.Speed / LiftSlow, 1.f) : 0.f;
+	for (; Lift.Due >= 1.f; Lift.Due -= 1.f)
+	{
+		for (int32 Tail = 0; Tail < 4; ++Tail)
+		{
+			// Dense in the middle and thin towards outside. Each goes along with the lift for a while, some longer than others: that alone draws them out into a tail
+			const double Turn = FMath::DegreesToRadians(Lift.Yaw + 45. + Tail * 90.) + Lift.At.Z * .0006;
+			const FVector Out(FMath::Cos(Turn), FMath::Sin(Turn), 0.);
+			const float Off = FMath::Square(FMath::FRand());
+			Lift.Grains.Add({Lift.At + Out * 474. + FMath::VRand() * 30.f * Off - FVector(0., 0., 52. + FMath::FRand() * Lift.Speed * .03f * Lift.Going),
+				FVector(0., 0., Lift.Going * Lift.Speed * FMath::FRandRange(.45f, .97f)) + Out * FMath::FRandRange(0.f, 9.f) + FMath::VRand() * 7.f,
+				0.f, FMath::FRandRange(1.8f, 4.4f), FMath::Lerp(.55f, 1.3f, FMath::Pow(FMath::FRand(), 4.f)), FMath::Lerp(.16f, 1.f, FMath::Pow(FMath::FRand(), 3.f)), FMath::FRand()});
+		}
+	}
+	const APlayerCameraManager* Lens = UGameplayStatics::GetPlayerCameraManager(this, 0);
+	if (!Lift.Grains.Num() || !Lens)
+	{
+		if (Lift.Tails->GetNumSections())
+		{
+			Lift.Tails->ClearAllMeshSections();
+		}
+		return;
+	}
+	const FVector Eye = Lens->GetCameraLocation(), Aside = Lens->GetCameraRotation().Quaternion().GetRightVector(), Up = Lens->GetCameraRotation().Quaternion().GetUpVector();
+	TArray<FVector> Points, Normals;
+	TArray<FVector2D> Places;
+	TArray<FColor> Colors;
+	TArray<int32> Corners;
+	for (int32 i = Lift.Grains.Num() - 1; i >= 0; --i)
+	{
+		FLift::FGrain& G = Lift.Grains[i];
+		G.Age += DeltaSeconds;
+		if (G.Age >= G.Life)
+		{
+			Lift.Grains.RemoveAtSwap(i);
+			continue;
+		}
+		G.Way.Z *= FMath::Exp(-.75f * DeltaSeconds);
+		// Still air is never quite still
+		G.At += (G.Way + FVector(FMath::Sin(G.At.Z * .011 + G.Hue * 9.), FMath::Cos(G.At.Z * .009 + G.Hue * 7.), 0.) * 5.) * DeltaSeconds;
+		const double Far = FVector::Dist(Eye, G.At);
+		const float U = G.Age / G.Life, Least = static_cast<float>(Far) * .0009f;  // smaller than a pixel it would flicker: then it is drawn larger and as much fainter
+		const float Half = FMath::Max(G.Half, Least), Faint = FMath::Square(G.Half / Half);
+		const float Clear = static_cast<float>(FMath::Clamp((Far - 120.) / 220., 0., 1.));  // none right before the lens
+		const float Glints = .7f + .3f * FMath::Sin(G.Age * (1.5f + 2.5f * G.Hue) + G.Hue * 40.f);
+		const float Strength = G.Tone * Faint * Clear * Glints * FMath::SmoothStep(0.f, .14f, U) * FMath::Square(1.f - U);
+		if (Strength < .004f)
+		{
+			continue;
+		}
+		const FLinearColor Color = FMath::Lerp(FLinearColor(.45f, .72f, 1.f), FLinearColor(.62f, .52f, 1.f), FMath::SmoothStep(.55f, 1.f, G.Hue)).CopyWithNewOpacity(Strength);
+		const int32 First = Points.Num();
+		for (int32 j = 0; j < 4; ++j)
+		{
+			const double X = j & 1 ? 1. : -1., Y = j & 2 ? 1. : -1.;
+			Points.Add(G.At + (Aside * X + Up * Y) * Half * 2. - Lift.At);  // the light of a grain runs out softly, over twice its size
+			Normals.Add(FVector::UpVector);
+			Places.Add(FVector2D(X, Y));
+			Colors.Add(Color.ToFColor(false));
+		}
+		Corners.Append({First, First + 1, First + 2, First + 2, First + 1, First + 3});
+	}
+	Lift.Tails->SetWorldLocation(Lift.At);
+	Lift.Tails->CreateMeshSection(0, Points, Corners, Normals, Places, Colors, TArray<FProcMeshTangent>(), false);
+}
+
 void ASiofraKeeper::Ride(float DeltaSeconds)
 {
 	if (!Lift.Raft)
 	{
 		return;
+	}
+	const float WasSunk = Lift.Sunk;
+	if (DeltaSeconds > 0.f)
+	{
+		Press(DeltaSeconds);
 	}
 	ASiofraBits* Bits = ASiofraBits::Of(this);
 	const float Before = static_cast<float>(Lift.At.Z);
@@ -417,15 +577,11 @@ void ASiofraKeeper::Ride(float DeltaSeconds)
 			Lift.At.Z = Want;
 		}
 	}
-	// The stones under it go round, quicker while it moves, and lag a little behind it
-	Lift.Turns = FMath::FInterpTo(Lift.Turns, Lift.Going ? 26.f : 5.f, DeltaSeconds, .7f);
-	Lift.Round = FMath::Fmod(Lift.Round + Lift.Turns * DeltaSeconds, 360.f);
-	Lift.Lags = FMath::FInterpTo(Lift.Lags, -Lift.Going * Lift.Speed * .05f, DeltaSeconds, 1.6f);
-	const float Sways = 3.f * FMath::Sin(GetWorld()->GetTimeSeconds() * .9f);
-	if (FVector::Dist2D(Visitor->GetActorLocation(), Lift.At) < 12000. || DeltaSeconds == 0.f)
+	if (Lift.At.Z != Before || Lift.Sunk != WasSunk || DeltaSeconds == 0.f)
 	{
-		Lift.Stones->SetWorldLocationAndRotation(Lift.At + FVector(0., 0., Lift.Lags + Sways), FRotator(0., Lift.Yaw + Lift.Round, 0.));
+		Lift.Plate->SetWorldLocation(Lift.At - FVector(0., 0., PlateSinks * Lift.Sunk));
 	}
+	Trail(DeltaSeconds);
 	if (Lift.At.Z == Before && DeltaSeconds > 0.f)
 	{
 		return;
@@ -509,6 +665,11 @@ void ASiofraKeeper::MayWake(bool bMay)
 	}
 }
 
+bool ASiofraKeeper::IsBelow() const
+{
+	return Visitor && Lift.Raft && Visitor->Feet().Z < Lift.Top - 500.f;
+}
+
 bool ASiofraKeeper::InFight() const
 {
 	const double Now = GetWorld()->GetTimeSeconds();
@@ -530,6 +691,11 @@ bool ASiofraKeeper::Errand(FVector& To) const
 	if (InFight())
 	{
 		return false;
+	}
+	if (Weapon.Piece && !Weapon.bTaken && FVector::Dist2D(Weapon.At, Visitor->GetActorLocation()) < 1800.)
+	{
+		To = Weapon.At + (Visitor->GetActorLocation() - Weapon.At).GetSafeNormal2D() * 90.;
+		return true;
 	}
 	for (const FLamp& L : Lamps)
 	{
@@ -586,6 +752,19 @@ bool ASiofraKeeper::TryThing(int32 n)
 		At = D.At + D.Way * 450.;
 		Yaw = D.Yaw + 180.f;
 		Visitor->GoTo = D.At - D.Way * 30000.;
+	}
+	else if (n -= Doors.Num() * 5; n == 0)
+	{
+		// What only lies there after a great fight, beside the first lamp for once
+		Visitor->GoTo.Reset();
+		Leave(Lamps[0]);
+		At = Weapon.At - (Lamps[0].At - Weapon.At).GetSafeNormal2D() * 100.;
+		Yaw = static_cast<float>((Weapon.At - At).Rotation().Yaw);
+	}
+	else if (n < 3)
+	{
+		Visitor->Change();  // the sword again, and once more
+		return true;
 	}
 	else
 	{
@@ -736,6 +915,10 @@ void ASiofraKeeper::Find()
 			Closer(EThing::Shard, i, Shards[i].At);
 		}
 	}
+	if (Weapon.Piece && !Weapon.bTaken)
+	{
+		Closer(EThing::Weapon, 0, Weapon.At);
+	}
 	for (int32 i = 0; i < Doors.Num(); ++i)
 	{
 		if (!Doors[i].bOpen)
@@ -752,18 +935,14 @@ void ASiofraKeeper::Find()
 			Near = EThing::Mist;
 		}
 	}
-	if (Near == EThing::None && Lift.Raft && !Lift.Going && !bHunted)
+	if (Near == EThing::None && Lift.Raft && !Lift.Going)
 	{
-		if (IsOnRaft())
+		// Who stands on it needs no key, only the plate in its middle: Press()
+		if (bHunted && IsOnRaft() && FVector::Dist2D(At, Lift.At) < PlateWide)
 		{
-			if (bAlone && Lift.At.Z <= Lift.Foot + 1.f)
-			{
-				return;  // it presses E wherever something is offered, and would go up and down for ever
-			}
-			Near = EThing::Lift;
-			Offered = Lift.At.Z > Lift.Foot + 1.f ? LOCTEXT("GoDown", ":\u4e58\u5347\u964d\u68af\u5411\u4e0b") : LOCTEXT("GoBackUp", ":\u4e58\u5347\u964d\u68af\u5411\u4e0a");
+			Refused = LOCTEXT("NoLiftInFight", "\u6218\u6597\u4e2d\u65e0\u6cd5\u4f7f\u7528\u5347\u964d\u68af");
 		}
-		else if (FVector::Dist2D(At, Lift.At) < 1100. && FMath::Abs(At.Z - Lift.At.Z) > 1000.)
+		else if (!bHunted && FVector::Dist2D(At, Lift.At) < 1100. && FMath::Abs(At.Z - Lift.At.Z) > 1000.)
 		{
 			Near = EThing::Lift;
 			Offered = LOCTEXT("CallLift", ":\u53ec\u56de\u5347\u964d\u68af");
@@ -777,8 +956,21 @@ void ASiofraKeeper::Find()
 	case EThing::Shard:
 		Offered = LOCTEXT("PickUp", ":\u62fe\u53d6\u9e7f\u89d2\u788e\u7247");
 		break;
+	case EThing::Weapon:
+		Offered = LOCTEXT("TakeWeapon", ":\u62d4\u51fa Wakecleaver");
+		break;
 	case EThing::Door:
-		Offered = ((At - Doors[Which].At) | Doors[Which].Way) < 0. ? LOCTEXT("Unlatch", ":\u62d4\u5f00\u95e8\u95e9") : LOCTEXT("Try", ":\u63a8\u95e8");
+		if (((At - Doors[Which].At) | Doors[Which].Way) < 0.)
+		{
+			Offered = LOCTEXT("Unlatch", ":\u62d4\u5f00\u95e8\u95e9");
+		}
+		else
+		{
+			// The bar lies on the other side: said at once, and no key is offered that would do nothing
+			Refused = LOCTEXT("OtherSide", "\u95e8\u65e0\u6cd5\u4ece\u8fd9\u91cc\u6253\u5f00");
+			Near = EThing::None;
+			Which = INDEX_NONE;
+		}
 		break;
 	case EThing::Mist:
 		Offered = LOCTEXT("ThroughMist", ":\u7a7f\u8fc7\u96fe\u5899");
@@ -806,23 +998,16 @@ void ASiofraKeeper::Ask()
 		break;
 
 	case EThing::Shard:
+	case EThing::Weapon:
+		bTakesWeapon = Near == EThing::Weapon;
 		Visitor->bMayMove = false;
-		Visitor->Aim = static_cast<float>((Shards[Which].At - Visitor->GetActorLocation()).Rotation().Yaw);
+		Visitor->Aim = static_cast<float>(((bTakesWeapon ? Weapon : Shards[Which]).At - Visitor->GetActorLocation()).Rotation().Yaw);
 		Visitor->Do(TEXT("Take"), .2f);
 		Doing = EDoing::Taking;
 		Held = Which;  // Find() forgets which one was near as soon as there is something to do
 		break;
 
 	case EThing::Door:
-		if (((Visitor->Feet() - Doors[Which].At) | Doors[Which].Way) > 0.)
-		{
-			Told = LOCTEXT("OtherSide", "\u4ece\u8fd9\u4e00\u4fa7\u6253\u4e0d\u5f00");
-			if (Bits)
-			{
-				Bits->Sound(TEXT("Locked"), Doors[Which].At + FVector(0., 0., 120.), .9f);
-			}
-			return;
-		}
 		Visitor->bMayMove = false;
 		Visitor->Aim = Doors[Which].Yaw;
 		Visitor->Do(TEXT("Push"), .2f);
@@ -837,15 +1022,7 @@ void ASiofraKeeper::Ask()
 		break;
 
 	case EThing::Lift:
-		Lift.Going = Lift.At.Z > Lift.Foot + 1.f ? -1 : 1;
-		Lift.Speed = Lift.Rumbles = 0.f;
-		Visitor->GoTo.Reset();
-		Visitor->Quake(.3f);
-		if (Bits)
-		{
-			Bits->Sound(TEXT("Door"), Lift.At + FVector(0., 0., 300.), .9f, .85f);
-		}
-		UE_LOG(LogTemp, Display, TEXT("SIOFRA the raft goes %s"), Lift.Going < 0 ? TEXT("down") : TEXT("up"));
+		SetOut();
 		break;
 
 	case EThing::Mist:
@@ -927,9 +1104,13 @@ void ASiofraKeeper::Tick(float DeltaSeconds)
 				Bits->Burst(ESiofraBit::Mote, L.At + FVector(0., 0., 120.), FVector::UpVector * .7, 70, 260.f, 1.2f);
 				Bits->Burst(ESiofraBit::Spark, L.At + FVector(0., 0., 110.), FVector::UpVector * .9, 40, 230.f, .6f);
 				Bits->Flash(L.At + FVector(0., 0., 130.), Ember, 4.f);
-				Bits->Sound(TEXT("Kindle"), L.At, 1.f);
 			}
-			UE_LOG(LogTemp, Display, TEXT("SIOFRA lamp %d burns at %.0f m"), LastRest, Along() / 100.f);
+			USoundBase* Sound = LoadObject<USoundBase>(nullptr, TEXT("/Game/Journey/Sounds/S_Kindle0"));  // straight, like that of their death
+			if (Sound)
+			{
+				UGameplayStatics::PlaySound2D(this, Sound);
+			}
+			UE_LOG(LogTemp, Display, TEXT("SIOFRA lamp %d burns at %.0f m, with a sound of %.1f s"), LastRest, Along() / 100.f, Sound ? Sound->GetDuration() : 0.f);
 		}
 		if (Since > 2.6f)
 		{
@@ -1014,7 +1195,30 @@ void ASiofraKeeper::Tick(float DeltaSeconds)
 		break;
 
 	case EDoing::Taking:
-		if (Passes(.8f) && Shards.IsValidIndex(Held))
+		if (bAlone && bTakesWeapon && (Passes(.45f) || Passes(1.1f)))
+		{
+			Visitor->Moment = TEXT("weapon");
+		}
+		if (Passes(.8f) && bTakesWeapon)
+		{
+			Weapon.bTaken = true;
+			Weapon.Piece->SetVisibility(false);
+			Weapon.Light->SetVisibility(false);
+			Visitor->bHasCleaver = true;
+			Visitor->Wield(1);  // at once, so that one sees what one has got
+			Saved->Arms |= 1;
+			Saved->Wields = 1;
+			Save();
+			Told = SiofraPad::IsIn() ? LOCTEXT("GotCleaverPad", "Wakecleaver      \u5341\u5b57\u952e\u53f3:\u5207\u6362\u6b66\u5668") : LOCTEXT("GotCleaver", "Wakecleaver      Tab:\u5207\u6362\u6b66\u5668");
+			if (Bits)
+			{
+				Bits->Burst(ESiofraBit::Mote, Weapon.At + FVector(0., 0., 70.), FVector::UpVector * .6, 60, 240.f, 1.2f);
+				Bits->Flash(Weapon.At + FVector(0., 0., 70.), Cold, 3.f);
+				Bits->Sound(TEXT("PickUp"), Weapon.At, 1.f, .8f);
+			}
+			UE_LOG(LogTemp, Display, TEXT("SIOFRA the Wakecleaver is taken: a stroke does %.1f instead of %.1f"), Visitor->Harm * Visitor->Heft, Visitor->Harm);
+		}
+		else if (Passes(.8f) && Shards.IsValidIndex(Held))
 		{
 			FShard& S = Shards[Held];
 			S.bTaken = true;
@@ -1069,12 +1273,14 @@ void ASiofraKeeper::Tick(float DeltaSeconds)
 		if (Passes(1.3f))
 		{
 			Word(LOCTEXT("Dead", "YOU DIED"), Death, 4.6f);
-			if (Bits)
+			// Straight, always at the same pitch, and from nowhere: it goes on while the visitor is carried back to the fire
+			if (USoundBase* Sound = LoadObject<USoundBase>(nullptr, TEXT("/Game/Journey/Sounds/S_Dead0")))
 			{
-				Bits->Sound(TEXT("Dead"), Visitor->GetActorLocation(), 1.f);
+				UGameplayStatics::PlaySound2D(this, Sound);
+				UE_LOG(LogTemp, Display, TEXT("SIOFRA the words of death stand there, with a sound of %.1f s"), Sound->GetDuration());
 			}
 		}
-		Dark = Since < 5.6f ? FMath::SmoothStep(4.2f, 5.3f, Since) : 1.f - FMath::SmoothStep(6.1f, 7.2f, Since);
+		Dark =Since < 5.6f ? FMath::SmoothStep(4.2f, 5.3f, Since) : 1.f - FMath::SmoothStep(6.1f, 7.2f, Since);
 		if (Passes(5.5f))
 		{
 			FVector Place;
@@ -1103,6 +1309,7 @@ void ASiofraKeeper::Tick(float DeltaSeconds)
 		Bearer->Wake();
 	}
 	Seen.Dark = Dark;
+	Visitor->bMayJump = !Lift.Going;  // or they would leap off the dish, half a kilometre above the river
 	if (!bStage)
 	{
 		Find();
@@ -1110,7 +1317,7 @@ void ASiofraKeeper::Tick(float DeltaSeconds)
 	if (bAlone && !Refused.IsEmpty() && RefusedFor < .5f && (RefusedFor += DeltaSeconds) >= .5f)
 	{
 		Visitor->Moment = TEXT("refused");
-		UE_LOG(LogTemp, Display, TEXT("SIOFRA no lamp while somebody is after them, at %.0f m"), Along() / 100.f);
+		UE_LOG(LogTemp, Display, TEXT("SIOFRA refused at %.0f m: %s"), Along() / 100.f, *Refused.ToString());
 	}
 	Fill(DeltaSeconds);
 }
@@ -1184,6 +1391,11 @@ void ASiofraKeeper::Everything(float DeltaSeconds)
 		{
 			Bits->Sound(TEXT("Won"), Visitor->GetActorLocation(), .7f);
 		}
+	}
+	// As soon as its lamp stands; also for whoever has beaten it before there was anything to take
+	if (bTwinTold && !bQuiet && !Weapon.Piece && !(Saved->Arms & 1) && Lamps[Fixed].bThere && Lamps[Fixed].Up >= 1.f)
+	{
+		Leave(Lamps[Fixed]);
 	}
 	if (Bearer && Bearer->IsScattered() && !bDone && bMaySay)
 	{
@@ -1290,6 +1502,12 @@ void ASiofraKeeper::Fill(float DeltaSeconds)
 	Seen.bLow = Health < .28f && Health > 0.f;
 	Seen.Sips = Visitor->Sips;
 	Seen.MaxSips = Visitor->MaxSips;
+	Seen.Wields = Visitor->Wields();
+	if (Saved && Saved->Wields != Seen.Wields)
+	{
+		Saved->Wields = Seen.Wields;
+		Save();
+	}
 	Seen.AllShards = Shards.Num();
 	Seen.Shards = 0;
 	for (const FShard& Each : Shards)
@@ -1315,13 +1533,17 @@ void ASiofraKeeper::Fill(float DeltaSeconds)
 	}
 	if (Great)
 	{
-		Seen.Great = Great->What()->Title;
+		bLate = Great->Phase == 2;
+		bHalfway = Great->What()->Name == TEXT("Twin");
+		Seen.Great =Great->What()->Title;
 		Seen.GreatLeft = Great->Health / Great->MaxHealth;
 		Seen.GreatLate = FMath::Max(Seen.GreatLeft, Great->ShownHealth);
 		Seen.GreatDealt = Great->Dealt;
 		Seen.GreatDealtShown = Great->DealtShown();
 	}
+	const bool bWasGreat = IsGreatFight();
 	Seen.GreatShown = FMath::FInterpConstantTo(Seen.GreatShown, Great && Doing != EDoing::Dying ? 1.f : 0.f, DeltaSeconds, 1.1f);
+	UE_CLOG(bAlone && bWasGreat != IsGreatFight(), LogTemp, Display, TEXT("SIOFRA the bar of a great one and its music %s at %.1f s"), bWasGreat ? TEXT("go") : TEXT("come"), Now);
 }
 
 #undef LOCTEXT_NAMESPACE

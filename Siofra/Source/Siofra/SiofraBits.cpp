@@ -30,7 +30,8 @@ namespace
 		{TEXT("M_BitDrop"), 320, .75f, 980.f, .4f, 1.4f, .010f},
 		{TEXT("M_BitBlood"), 240, .70f, 980.f, .8f, .75f, .010f},
 		{TEXT("M_BitGold"), 620, 1.55f, -78.f, 1.7f, 2.0f, .020f},
-		{TEXT("M_BitMote"), 1100, 3.6f, -34.f, .85f, 2.1f, .008f}};
+		{TEXT("M_BitMote"), 1100, 3.6f, -34.f, .85f, 2.1f, .008f},
+		{TEXT("M_BitStar"), 1300, 1.5f, -75.f, 1.5f, 1.35f, .014f}};
 	static_assert(UE_ARRAY_COUNT(Natures) == static_cast<int32>(ESiofraBit::Num));
 
 	const TCHAR* Paints = TEXT("/Game/Journey/Fight/Materials/");
@@ -434,6 +435,16 @@ void ASiofraBits::Sound(const TCHAR* Name, const FVector& At, float Loud, float 
 	if (USoundBase* One = (*All)[FMath::RandHelper(All->Num())].Get())
 	{
 		UGameplayStatics::PlaySoundAtLocation(this, One, At, Loud * FMath::FRandRange(.88f, 1.f), Pitch * FMath::FRandRange(.94f, 1.06f), 0.f, Far);
+	}
+}
+
+void ASiofraBits::Plain(const TCHAR* Name)
+{
+	if (USoundBase* One = LoadObject<USoundBase>(nullptr, *FString::Printf(TEXT("/Game/Journey/Sounds/S_%s0"), Name)))
+	{
+		Kept.AddUnique(One);
+		UGameplayStatics::PlaySound2D(this, One);
+		UE_LOG(LogTemp, Display, TEXT("SIOFRA one hears %s, %.2f s"), Name, One->GetDuration());
 	}
 }
 

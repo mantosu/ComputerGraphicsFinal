@@ -25,6 +25,7 @@ X0, Y0, CELL, NX, NY = float(rows[0]), float(rows[1]), float(rows[2]), int(rows[
 LOW, UP = ([rows[5 + k * NX * NY:5 + (k + 1) * NX * NY].reshape(NX, NY) for k in two] for two in ((0, 1), (2, 3)))
 HIGH, INSIDE = LOW            # Part() takes the other one for what lies before the lift
 CLEAR = 250.
+SHROOMS = dict(A=(27., 50.), B=(17., 54.), C=(13., 34.), D=(10., 26.), E=(7.5, 16.), F=(15., 42.))  # as in realm_props.py: how wide the cap, how high
 
 
 def look_up(grid, x, y):
@@ -534,9 +535,30 @@ class Part:
             if h < -5000 or inside(x, y) < -60:
                 continue
             top = max(top, h)
-            self.add('SM_Shroom' + 'AB'[rng.integers(2)], 'Shroom', [(x, y, h - 2, rng.normal(0, 5), rng.normal(0, 5), rng.uniform(0, 360), size * rng.uniform(.7, 1.5))])
+            seed, _, _, _, big = rng.integers(2), rng.normal(0, 5), rng.normal(0, 5), rng.uniform(0, 360), size * rng.uniform(.7, 1.5)
+            self.clump(x, y, big, np.random.default_rng([int(abs(x)), int(abs(y)), int(seed)]))
         if light and top > -1e8:
             self.glow.append((round(x0, 1), round(y0, 1), round(top + 75 * size, 1), color, 5.5 * strong, reach))
+
+    def clump(self, x0, y0, big, rng):
+        """Some of them close together, each on the ground under its own foot. rng: one of its own, so that nothing else of the part moves when this changes."""
+        stand = []
+        for k in range(17):
+            which = 'A' if k == 0 else 'BCDEF'[rng.integers(5)]
+            wide, high = SHROOMS[which]
+            own = big * rng.uniform(.75, 1.25)
+            x, y = x0 + rng.normal(0, 34 * big), y0 + rng.normal(0, 34 * big)
+            if any(math.hypot(x - a, y - b) < .45 * (wide * own + r) for a, b, r in stand):
+                continue
+            h = float(land(x, y))
+            e = 25.
+            sx, sy = (float(land(x + e, y) - land(x - e, y)) / (2 * e), float(land(x, y + e) - land(x, y - e)) / (2 * e))
+            steep = math.hypot(sx, sy)
+            # Not where the ground is a wall, nor where the slope would come up through its cap
+            if h < -5000 or inside(x, y) < -60 or steep > 1.3 or high * own < wide * own * steep * .85 + 3:
+                continue
+            stand.append((x, y, wide * own))
+            self.add('SM_Shroom' + which, 'Shroom', [(x, y, h - 1.5 - 5. * steep, rng.normal(0, 5), rng.normal(0, 5), rng.uniform(0, 360), own)])
 
     def burrows(self):
         """The ways back run through the dark rock: lights from bend to bend, now at one wall, now at the other, and what fell from above. Each part has the stretch that lies in it."""
@@ -962,6 +984,12 @@ def main():
         for (mesh, _, solid), rows_ in p.many.items():
             if solid and mesh.startswith(('rock_moss', 'boulder', 'SM_Heap')):
                 rows_[:] = [r for r in rows_ if np.hypot(passages[:, 0] - r[0], passages[:, 1] - r[1]).min() > 380 + 60 * r[6]]
+        # Whatever lies on the floor of the lift stays in the air when it goes down
+        if name == 'Hollow':
+            (px, py), _ = rs.shaft()
+            for (mesh, _, _), rows_ in p.many.items():
+                if mesh != 'Mote':
+                    rows_[:] = [r for r in rows_ if math.hypot(r[0] - px, r[1] - py) > 640]
         # Where a foot must find nothing in its way: what_stops.py goes along there
         s = np.arange(p.first + 60, p.last, 120.)
         walk = [np.stack(rs.at(s, np.full(len(s), off))[:2], 1) for off in (-110., 0., 110.)] + [d[None, :2] for d in rs.DISCS[::2] if d[6] > 0 and p.first <= d[5] < p.last]

@@ -326,10 +326,10 @@ return normalize(N-g*(1.-.5*worn));""", dict(pins, N=node(m, 'VertexNormalWS')))
     return finish(m)
 
 
-def veil(title, size, shape, thick, cover, steps=40, more=()):
+def veil(title, size, shape, thick, cover, steps=40, more=(), first=''):
     """Glowing mist or fire in a box of this size (cm). shape: HLSL that sets k, how dense it is at q (cm from the middle of the box), and c, its colour.
     thick: cm of k=1 after which one hardly sees through; cover: how much of what lies behind it hides. The lens may stand inside.
-    more: what else of clock() the shape reads."""
+    more: what else of clock() the shape reads. first: HLSL that is done once for every pixel, before the way through the box (o: the lens from the middle of the box, d: where it looks)."""
     m = b.new_material(title, unlit=True, two_sided=True)
     m.set_editor_property('blend_mode', ue.BlendMode.BLEND_ALPHA_COMPOSITE)
     m.set_editor_property('disable_depth_test', True)  # solid things are met on the way, see SD
@@ -342,6 +342,7 @@ float3 o=C-O, a=(-box-o)/d, b=(box-o)/d, lo=min(a,b), hi=max(a,b);
 float t0=max(0.,max(lo.x,max(lo.y,lo.z))), t1=min(hi.x,min(hi.y,hi.z));
 t1=min(t1,length(W-C)*SD/max(PD,1.));
 float dt=max(0.,t1-t0)/%d., see=1.; float3 sum=0;
+%s
 float j=frac(52.9829189*frac(dot(Parameters.SvPosition.xy,float2(.06711056,.00583715)))+.61803399*(ResolvedView.StateFrameIndex%%64u));
 for(int i=0;i<%d;i++){
   float3 q=o+d*(t0+(i+j)*dt), c=0; float k=0;
@@ -350,7 +351,7 @@ for(int i=0;i<%d;i++){
   float left=exp(-max(k,0.)*dt/%f);
   sum+=see*(1.-left)*c; see*=left;
 }
-return float4(sum,(1.-see)*%f);""" % (tuple(size) + (steps, steps, shape, thick, cover)),
+return float4(sum,(1.-see)*%f);""" % (tuple(size) + (steps, first, steps, shape, thick, cover)),
                {'W': node(m, 'WorldPosition'), 'C': node(m, 'CameraPositionWS'), 'O': node(m, 'ObjectPositionWS'), 'S': node(m, 'TwoSidedSign'),
                 'SD': node(m, 'SceneDepth'), 'PD': node(m, 'PixelDepth'), 'T': node(m, 'Time'), 'Lit': now(m, 'Lit'), **{name: now(m, name) for name in more}})
     n.set_editor_property('output_type', ue.CustomMaterialOutputType.CMOT_FLOAT4)

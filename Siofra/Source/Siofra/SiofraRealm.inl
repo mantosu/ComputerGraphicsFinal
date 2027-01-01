@@ -292,5 +292,9 @@ const FSpot RealmGates[] = {
 	{TEXT("MistOut"), -3074.f, 390.f, 1455.f, 2.8f},
 	{TEXT("LiftTop"), -20605.f, 31773.f, 12000.f, -175.0f},
 	{TEXT("LiftFoot"), -20605.f, 31773.f, 7.f, -175.0f},
+	{TEXT("LatchFar"), -28923.f, -4771.f, 1442.f, 0.0f},
+	{TEXT("LatchNear"), -36212.f, -17883.f, -24.f, 0.0f},
+	{TEXT("DropFar"), -12743.f, 1104.f, 1566.f, 0.0f},
+	{TEXT("DropNear"), -28234.f, 2509.f, 1878.f, 0.0f},
 };
 #endif

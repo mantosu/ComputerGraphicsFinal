@@ -583,14 +583,16 @@ def root_gate():
     return merge(parts)
 
 
-def shrooms(seed):
-    """Shelves of fungus that shine: uv.x is how much, 0 on the stems."""
-    rng = np.random.default_rng(seed)
+SHROOMS = dict(A=(27., 50.), B=(17., 54.), C=(13., 34.), D=(10., 26.), E=(7.5, 16.), F=(15., 42.))  # how wide a cap reaches from its middle, how high it stands
+
+
+def shroom(which):
+    """One fungus that shines: uv.x is how much, 0 on the stem. One by one, for each of a clump has to stand on the ground under its own foot (realm_place.py); its stem goes deep enough for a slope."""
+    k = 'ABCDEF'.index(which) + 1
+    rng = np.random.default_rng(k)
     parts = []
-    for k in range(17):
-        r = rng.uniform(5, 19) * (1 if k else 1.5)
-        x, y = rng.normal(0, 34), rng.normal(0, 34)
-        high = rng.uniform(8, 44) + r * .8
+    for r, high in (SHROOMS[which],):
+        x, y = rng.normal(0, 2, 2)
         shape = [(0, 0, .36), (.35, 0, .33), (.7, 0, .20), (.94, 0, .03), (1., 0, -.07), (.94, 0, -.10), (.6, 0, -.02), (.2, 0, .02), (.10, 0, -.02)]
         prof = np.maximum(fo.way(shape, 30)[:, (0, 2)], (0, -1.)) * r
         p, tri = lath(prof, 72, .03 * r, k * 2.)
@@ -602,7 +604,7 @@ def shrooms(seed):
         p[:, 2] += .17 * r * wave * out ** 3 + under * .035 * r * np.where(np.arange(len(p)) % 73 % 2, 1, -1) * np.sin(np.pi * out)
         lean = ct.tilt(rng.normal(0, 13), rng.uniform(0, 360), rng.normal(0, 9))
         parts.append(moved((p, tri, np.stack([np.where(under, .62 + .38 * out, .10 + .52 * out ** 2.5), np.full(len(p), rng.uniform())], 1)), (x, y, high), lean))
-        q = root([(x + rng.normal(0, 5), y + rng.normal(0, 5), -12), (x + rng.normal(0, 3), y + rng.normal(0, 3), high * .5), (x, y, high + .06 * r)], (r * .26 + 1.4, r * .17 + 1., r * .20 + .9), k, 16, .2, around=14, ridge=.12)
+        q = root([(rng.normal(0, 1), rng.normal(0, 1), -30), (0, 0, 0), (x * .5 + rng.normal(0, 2), y * .5 + rng.normal(0, 2), high * .5), (x, y, high + .06 * r)], (r * .27 + 1.6, r * .26 + 1.4, r * .17 + 1., r * .20 + .9), k, 20, .2, around=14, ridge=.12)
         parts.append((q[0], q[1], np.stack([np.zeros(len(q[0])), np.full(len(q[0]), rng.uniform())], 1)))
     return merge(parts)
 
@@ -873,7 +875,7 @@ MESHES = dict(
     SM_SlabA=lambda: paving(0), SM_SlabB=lambda: paving(1), SM_SlabC=lambda: paving(2), SM_PropJars=jars,
     SM_PropRootArchA=lambda: root_arch(5), SM_PropRootArchB=lambda: root_arch(14), SM_PropRootLowA=lambda: root_low(6), SM_PropRootLowB=lambda: root_low(15), SM_PropRootFall=lambda: root_fall(8),
     SM_GravelA=lambda: gravel(1, 170, 52, 8.5), SM_GravelB=lambda: gravel(2, 130, 46, 13.), SM_GravelC=lambda: gravel(3, 210, 60, 5.5), SM_HeapA=lambda: heap(4, 13, 62), SM_HeapB=lambda: heap(5, 20, 84), SM_HeapC=lambda: heap(6, 9, 44),
-    SM_ShroomA=lambda: shrooms(1), SM_ShroomB=lambda: shrooms(4),
+    SM_ShroomA=lambda: shroom('A'), SM_ShroomB=lambda: shroom('B'), SM_ShroomC=lambda: shroom('C'), SM_ShroomD=lambda: shroom('D'), SM_ShroomE=lambda: shroom('E'), SM_ShroomF=lambda: shroom('F'),
     SM_ReedA=lambda: reeds(1), SM_ReedB=lambda: reeds(2, 24, (120., 215.), 26., .15), SM_ReedC=lambda: reeds(3, 36, (190., 310.), 36., .42),
     SM_MeadowA=lambda: meadow(1, 62, (34., 82.), 21., .16), SM_MeadowB=lambda: meadow(2, 48, (20., 52.), 19., .05), SM_MeadowC=lambda: meadow(3, 70, (48., 108.), 25., .24),
     SM_PropLantern=lantern, SM_Glow=glow, SM_PropBannerPole=banner_pole, SM_ClothA=lambda: cloth(3), SM_ClothB=lambda: cloth(8))
@@ -882,7 +884,20 @@ def chunk():
     return merge([split((104, 78, 62), (0, 0, 0), np.random.default_rng(77), None, 7, .1)])
 
 
-KEPT = dict(SM_Chunk=chunk, SM_PyreStones=pyre_stones, SM_PyreSword=pyre_sword, SM_PyreCoil=pyre_coil, SM_LampFlame=lambda: cube(FLAME, (0, 0, FLAME[2] / 2)), SM_Shard=shard, SM_DoorFrame=door_frame, SM_DoorLeaf=door_leaf, SM_MistWall=mist_wall, SM_RootGate=root_gate)
+def cleaver():
+    """The Wakecleaver as it is found: driven into the ground, leaning a little. z = 0 is the ground."""
+    import cleaver_mesh as cm_
+    import visitor_rig as vr
+    d = np.array((.17, .06, -1.))
+    d /= np.linalg.norm(d)
+    e = np.cross(d, (0., 1., 0.))
+    e /= np.linalg.norm(e)
+    top = -88. * d
+    held = [(p, t, np.column_stack([np.full(len(p), 3.), uv[:, 1]])) for p, t, uv in vr.grip(top, d, np.cross(d, e), e, 10.)]
+    return cm_.merged([cm_.blade(top, d, e), cm_.collar(top, d, e)] + held)
+
+
+KEPT = dict(SM_Cleaver=cleaver, SM_Chunk=chunk, SM_PyreStones=pyre_stones, SM_PyreSword=pyre_sword, SM_PyreCoil=pyre_coil, SM_LampFlame=lambda: cube(FLAME, (0, 0, FLAME[2] / 2)), SM_Shard=shard, SM_DoorFrame=door_frame, SM_DoorLeaf=door_leaf, SM_MistWall=mist_wall, SM_RootGate=root_gate)
 
 
 def make(name):

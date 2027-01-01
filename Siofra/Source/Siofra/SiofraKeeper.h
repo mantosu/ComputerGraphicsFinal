@@ -10,6 +10,7 @@ class ASiofraVisitor;
 class UBoxComponent;
 class UMaterialInstanceDynamic;
 class UPointLightComponent;
+class UProceduralMeshComponent;
 class UStaticMeshComponent;
 
 /** What stays when somebody quits: which lamps burn, what is open, what has been found, who is dead for good. Bits, in the order of the tables in SiofraRealm.inl. */
@@ -27,7 +28,9 @@ public:
 	/** Where the two great ones have fallen, and a pyre stands since; w: which way one looks there. All 0: nowhere yet. */
 	UPROPERTY() FVector4 TwinFell = FVector4(0., 0., 0., 0.);
 	UPROPERTY() FVector4 BearerFell = FVector4(0., 0., 0., 0.);
-	UPROPERTY() int32 Row = 0;     // which row of lamps the bits above mean: 0 the eighteen there were at first, 1 the seven of now
+	UPROPERTY() int32 Arms = 0;    // what they have found to fight with. 1: the Wakecleaver
+	UPROPERTY() int32 Wields = 0;  // and what is in their hand, as ASiofraVisitor::Wields()
+	UPROPERTY() int32 Row = 0;    // which row of lamps the bits above mean: 0 the eighteen there were at first, 1 the seven of now
 };
 
 /**
@@ -84,16 +87,24 @@ public:
 	void GetUp();
 	bool IsAsleep() const { return bAsleep; }
 	bool IsRiding() const { return Lift.Going != 0; }
+	/** They have come down from the refuge, or are on their way: five metres under its floor and deeper. */
+	bool IsBelow() const;
 	/** Whether one stands on the lift up in the refuge and has not asked it to go yet; Middle is where it is. */
 	bool WaitsAbove(FVector& Middle) const;
 	bool IsGreatFight() const { return Seen.GreatShown > .5f; }
+	/** And it is half beaten and has broken out. */
+	bool IsLate() const { return bLate && IsGreatFight(); }
+	/** The one they fight, or have just fought, is only the keeper of the steles half way: it has a bar of its own, but not the music of the bearer. */
+	bool IsHalfway() const { return bHalfway; }
 	bool IsSaying() const { return Seen.WordSince < Seen.WordLong; }  // one of the great words stands across the screen
 	/** A great one is going to pieces, or its pyre is just rising: where. The test walk stays to look. */
 	bool IsFalling(FVector& Where) const;
 
 private:
+	bool bLate = false, bHalfway = false;
+
 	enum class EDoing : uint8 { Nothing, Lighting, Resting, Leaving, Rising, Pushing, Taking, Passing, Dying };
-	enum class EThing : uint8 { None, Lamp, Shard, Door, Mist, Lift };
+	enum class EThing : uint8 { None, Lamp, Shard, Door, Mist, Lift, Weapon };
 
 	struct FLamp
 	{
@@ -130,19 +141,37 @@ private:
 	{
 		FVector At = FVector::ZeroVector;         // its middle; z is where the raft is now
 		float Top = 0.f, Foot = 0.f, Speed = 0.f, Yaw = 0.f, Rumbles = 0.f;
-		float Round = 0.f, Turns = 5.f, Lags = 0.f;  // of the stones under it: how far round, degrees a second, cm behind
 		int32 Going = 0;                          // -1 down, 1 up
+		float Pressed = 0.f, Sunk = 0.f;          // the plate in its middle: for how many seconds somebody has stood on it, and how far down it is, 0 to 1
+		bool bArmed = true;                       // whoever has ridden steps off the plate before it takes them again
+		/** One grain of the light it loses at four places of its rim. */
+		struct FGrain
+		{
+			FVector At, Way;
+			float Age, Life, Half, Tone, Hue;
+		};
+		TArray<FGrain> Grains;
+		float Due = 0.f;                          // of the next ones
 		UStaticMeshComponent* Raft = nullptr;
-		UStaticMeshComponent* Stones = nullptr;
+		UStaticMeshComponent* Plate = nullptr;
+		UProceduralMeshComponent* Tails = nullptr;
 		UPointLightComponent* Light = nullptr;
 	};
 
 	/** A sword in a split stone, with loose stones and driftwood round it. */
 	void Build(FLamp& L, const FVector& At, float Yaw);
+	/** What the keeper of the steles leaves behind stands in the ground beside a lamp, until somebody takes it. */
+	void Leave(const FLamp& Beside);
 	/** One of those comes out of the ground where a great one has fallen. */
 	void Raise(int32 Which, const ASiofraFoe& Fallen);
 	void Hang();
 	void Ride(float DeltaSeconds);
+	/** The lift sets out: down if it is up, up if it is down. */
+	void SetOut();
+	/** Starts it when somebody stands on the plate in its middle. */
+	void Press(float DeltaSeconds);
+	/** Four faint tails of fine dust that it leaves behind: single grains, nothing that holds them together. */
+	void Trail(float DeltaSeconds);
 	bool IsOnRaft() const;
 	UStaticMeshComponent* Put(const TCHAR* Mesh, const FVector& At, float Yaw, float Size, bool bSolid);
 	UPointLightComponent* Shine(const FVector& At, const FLinearColor& Color, float Strength, float Far);
@@ -171,6 +200,8 @@ private:
 	int32 Fixed = 0;           // how many of them stand there from the beginning
 	TArray<FDoor> Doors;
 	TArray<FShard> Shards;
+	FShard Weapon;             // the Wakecleaver, while it stands in the ground
+	bool bTakesWeapon = false;
 	FLift Lift;
 	bool bAsleep = false;
 	EDoing Doing = EDoing::Nothing;

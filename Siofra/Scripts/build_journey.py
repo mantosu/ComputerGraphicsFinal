@@ -37,7 +37,7 @@ def sounds():
         name = os.path.splitext(os.path.basename(path))[0]
         i.bring(path, HOME + '/Sounds', name)
         wave = ue.load_asset(HOME + '/Sounds/' + name)
-        wave.set_editor_property('looping', name.startswith(('S_Air', 'S_Battle')))
+        wave.set_editor_property('looping', name.startswith(('S_Air', 'S_Battle', 'S_Below')))
         assets.save_loaded_asset(wave, False)
     ue.log('SIOFRA sounds: %d' % len(assets.list_assets(HOME + '/Sounds')))
 
@@ -117,7 +117,10 @@ def stage():
     ue.log('SIOFRA map saved')
 
 
-if __name__ == '__main__':
+if __name__ == '__main__' and os.environ.get('SIOFRA_ONLY') == 'sounds':  # nothing but these
+    sounds()
+    ue.log('SIOFRA journey built')
+elif __name__ == '__main__':
     visitor()
     sounds()
     screen()

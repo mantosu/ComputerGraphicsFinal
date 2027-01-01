@@ -65,6 +65,16 @@ public:
 		float Room, Ahead, Aside;
 	};
 	FKneels Kneeling() const;
+	/** The same for a blow into its back while it stands. */
+	FKneels Turned() const;
+	/** Whether somebody there stands close behind it and could run it through: it has two legs, does nothing dangerous just now, and it has not happened to it a moment ago. */
+	bool ShowsBack(const FVector& To) const;
+	/** Held where it is, turned to a yaw, until the blade is in its back. */
+	void Seize(float Yaw);
+	/** It is running the visitor through, or is about to. */
+	bool IsKilling() const;
+	/** How far apart the two middles are when it begins to do so. */
+	float Reaches(bool bBehind) const;
 	/** Stays on its knees, turned to a yaw, until the last blow has fallen. */
 	void Await(float Yaw)
 	{
@@ -115,6 +125,9 @@ private:
 	bool Choose(double Away);
 	/** Longer or shorter steps, as long as it still turns to whom it strikes at. */
 	void Measure(const ASiofraVisitor& Visitor);
+	/** Whoever has been thrown down may be finished, whoever turns their back may be stabbed in it: not always, not again soon, and only by one at a time. True: it has begun. */
+	bool Seizes(ASiofraVisitor& Visitor, bool bBehind);
+	void Kill(float DeltaSeconds, ASiofraVisitor& Visitor);
 	void Walk(const FVector& To, float Speed, bool bFaces);
 	FVector Around(const FVector& To);
 	void Shine(float DeltaSeconds);
@@ -122,6 +135,9 @@ private:
 	void Scatter(float DeltaSeconds);
 	/** The stele on its back bursts under its own hands; without it, it is somebody else. */
 	void Shed();
+	/** From then on it burns: sparks of starlight come out of its limbs all the time, more of them while it strikes, and the floor runs together under it before it stamps. */
+	void Smoulder(float DeltaSeconds);
+	float Embers = 0.f;
 	bool Dress(const TCHAR* RigName);
 	int32 Striking() const;
 
@@ -139,6 +155,12 @@ private:
 	float Follows(const FSiofraPlan& After) const { return After.ThenChance + (!IsGreat() ? 0.f : Phase == 2 ? .30f : .15f); }
 	bool bBare = false;  // the body without the stele is worn
 	bool bFinished = false;  // the blow that kills it is the last one, on its knees
+	bool bFromBehind = false;                // or into its back
+	float HeldLeft = 0.f;                    // for so many seconds more it stands still before somebody behind it
+	double StabbedAt = -100.;
+	int32 Stage_ = 0, FallsSeen = 0;         // how far Kill() has come; how many falls of the visitor it has thought about
+	float StabIn = 0.f;                      // until it thinks about a back again
+	bool bRuns = false;                      // its blade is in the visitor
 	TOptional<float> Awaits;
 	FVector DreamTo = FVector::ZeroVector;
 	float DreamLeft = 0.f, DreamYaw = 0.f, Mumbles = 6.f, Glints = 0.f, Pulse = 0.f;
@@ -146,6 +168,7 @@ private:
 	float GoneFor = 0.f, AshDue = 0.f;
 
 	UPROPERTY(Transient) TArray<TObjectPtr<UMaterialInstanceDynamic>> Veils;  // what a great one wears while it goes to pieces
+	UPROPERTY(Transient) TArray<TObjectPtr<UObject>> Later;  // what the bearer wears once its stele has burst
 	UPROPERTY(Transient) TObjectPtr<UPointLightComponent> Heartlight;
 	UPROPERTY(Transient) TObjectPtr<UMaterialInstanceDynamic> Core;
 	UPROPERTY(Transient) TMap<FName, TObjectPtr<UMaterialInterface>> Paint;

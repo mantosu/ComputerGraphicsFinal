@@ -11,7 +11,7 @@ sys.path.insert(0, ue.Paths.convert_relative_path_to_full(ue.Paths.project_dir()
 import build_ancestor as k  # noqa: E402
 import build_gate as g  # noqa: E402
 
-for made in (k.veil('M_GoldenGate', g.GOLD_BOX, g.GOLD, 26., .97, 40), k.cloak()):
+for made in (g.gold(), k.cloak()):
     ue.EditorAssetLibrary.save_loaded_asset(made, False)
     ue.log('SIOFRA %s' % made.get_path_name())
 ue.log('SIOFRA repainted')

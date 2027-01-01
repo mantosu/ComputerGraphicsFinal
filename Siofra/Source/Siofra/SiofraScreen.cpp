@@ -1,5 +1,8 @@
 #include "SiofraScreen.h"
 
+#include "SiofraPad.h"
+
+#include "Brushes/SlateRoundedBoxBrush.h"
 #include "Fonts/CompositeFont.h"
 #include "Fonts/FontMeasure.h"
 #include "Framework/Application/SlateApplication.h"
@@ -188,6 +191,7 @@ void SSiofraScreen::Construct(const FArguments& Args)
 		Slots[i] = Of(Slates[i]);
 	}
 	Sword = Of(TEXT("T_Sword"));
+	Cleaver = Of(TEXT("T_Cleaver"));
 	Splinter = Of(TEXT("T_Splinter"));
 	Count = SiofraFont({TEXT("GARA.TTF"), TEXT("pala.ttf"), TEXT("georgia.ttf")}, 16.f);
 	Tally = SiofraFont({TEXT("GARA.TTF"), TEXT("pala.ttf"), TEXT("georgia.ttf")}, 20.f);
@@ -331,7 +335,7 @@ int32 SSiofraScreen::OnPaint(const FPaintArgs& Args, const FGeometry& Room, cons
 		// Above what they have found, left the empty hand, right the sword, below what there is to drink
 		const FVector2D Middle(184., Size.Y - 196.), Room4(78., 91.);
 		struct FPlace4 { FVector2D Off; const FSlateBrush* What; int32 Many; };
-		const FPlace4 Four[] = {{{0., -51.}, Splinter, S->Shards}, {{-86., 0.}, nullptr, -1}, {{86., 0.}, Sword, -1}, {{0., 51.}, Vial, S->Sips}};
+		const FPlace4 Four[] = {{{0., -51.}, Splinter, S->Shards}, {{-86., 0.}, nullptr, -1}, {{86., 0.}, S->Wields == 1 ? Cleaver : Sword, -1}, {{0., 51.}, Vial, S->Sips}};
 		for (int32 i = 0; i < 4; ++i)  // four slabs, no two alike: slot_art.py
 		{
 			Picture(Slots[i], Middle + Four[i].Off - Room4 / 2., Room4, White);
@@ -457,7 +461,7 @@ int32 SSiofraScreen::OnPaint(const FPaintArgs& Args, const FGeometry& Room, cons
 		Pen.Done();
 		Both(NSLOCTEXT("Siofra", "LeaveLamp", "\u79bb\u5f00\u7bdd\u706b"), Choice, {X, Y}, FLinearColor(.95f, .90f, .78f, O));
 
-		Both(NSLOCTEXT("Siofra", "RestKeys", "E / \u56de\u8f66 / \u9f20\u6807\u5de6\u952e:\u786e\u8ba4"), Small, {X, Size.Y - 120.}, FLinearColor(.42f, .44f, .43f, O));
+		Both(SiofraPad::IsIn() ? NSLOCTEXT("Siofra", "RestPad", "A / B:\u786e\u8ba4") : NSLOCTEXT("Siofra", "RestKeys", "E / \u56de\u8f66 / \u9f20\u6807\u5de6\u952e:\u786e\u8ba4"), Small, {X, Size.Y - 120.}, FLinearColor(.42f, .44f, .43f, O));
 	}
 	if (S->Dark > .002f)
 	{
@@ -473,6 +477,42 @@ namespace
 {
 	constexpr TCHAR FirstMouse = TEXT('\uE000');
 	constexpr float MouseWide = 32.f, MouseHigh = 40.f, MouseAir = 4.f;
+
+	// Buttons of a gamepad: the four round ones in their own colours, only paler, the others in old gold
+	constexpr float PadHigh = 32.f, PadLong = 46.f, PadMenu = 66.f;
+	const TCHAR* const PadNames[] = {TEXT("A"), TEXT("B"), TEXT("X"), TEXT("Y"), TEXT("LB"), TEXT("RB"), TEXT("LT"), TEXT("RT"), TEXT("L"), TEXT("R"), TEXT("Menu")};
+	static_assert(UE_ARRAY_COUNT(PadNames) == SiofraPad::Num);
+
+	bool IsRound(int32 Which)
+	{
+		return Which < 4 || Which == 8 || Which == 9;  // the sticks are round too
+	}
+
+	float PadWide(int32 Which)
+	{
+		return IsRound(Which) ? PadHigh : Which == 10 ? PadMenu : PadLong;
+	}
+
+	FLinearColor PadColor(int32 Which)
+	{
+		static const FLinearColor Four[] = {FLinearColor(.26f, .62f, .24f), FLinearColor(.74f, .20f, .15f), FLinearColor(.20f, .42f, .82f), FLinearColor(.80f, .60f, .14f)};
+		return Which < 4 ? Four[Which] : FLinearColor(.80f, .66f, .36f);
+	}
+
+	const FSlateBrush* PadBrush(int32 Which)
+	{
+		static TArray<TUniquePtr<FSlateRoundedBoxBrush>> All;
+		for (int32 i = All.Num(); i < SiofraPad::Num; ++i)
+		{
+			All.Add(MakeUnique<FSlateRoundedBoxBrush>(FLinearColor(.012f, .014f, .018f, .92f), IsRound(i) ? PadHigh / 2.f : 9.f, PadColor(i), 1.8f));
+		}
+		return All[Which].Get();
+	}
+
+	FSlateFontInfo PadFont()
+	{
+		return FCoreStyle::GetDefaultFontStyle("Bold", 12);
+	}
 }
 
 void SSiofraLine::Construct(const FArguments& Args)
@@ -498,7 +538,9 @@ float SSiofraLine::Pieces(TFunctionRef<void(const FString&, const FSlateBrush*, 
 	{
 		const int32 Which = i < All.Len() ? All[i] - FirstMouse : 0;
 		const bool bMouse = i < All.Len() && Which >= 0 && Which < 3;
-		if (!bMouse && i < All.Len())
+		const int32 Button = i < All.Len() ? All[i] - SiofraPad::First : -1;
+		const bool bButton = Button >= 0 && Button < SiofraPad::Num;
+		if (!bMouse && !bButton && i < All.Len())
 		{
 			continue;
 		}
@@ -513,6 +555,11 @@ float SSiofraLine::Pieces(TFunctionRef<void(const FString&, const FSlateBrush*, 
 		{
 			Do(FString(), Mice[Which], X + MouseAir, MouseWide);
 			X += MouseWide + 2.f * MouseAir;
+		}
+		if (bButton)
+		{
+			Do(PadNames[Button], PadBrush(Button), X + MouseAir, PadWide(Button));
+			X += PadWide(Button) + 2.f * MouseAir;
 		}
 		From = i + 1;
 	}
@@ -531,6 +578,16 @@ int32 SSiofraLine::OnPaint(const FPaintArgs& Args, const FGeometry& Room, const 
 	const float High = Room.GetLocalSize().Y, Line = FSlateApplication::Get().GetRenderer()->GetFontMeasureService()->GetMaxCharacterHeight(Font);
 	Pieces([&](const FString& Part, const FSlateBrush* Brush, float X, float Wide)
 	{
+		if (Brush && !Part.IsEmpty())
+		{
+			// A button: its frame, and its name in the middle
+			const FSlateFontInfo Bold = PadFont();
+			const FVector2f Size = FVector2f(FSlateApplication::Get().GetRenderer()->GetFontMeasureService()->Measure(Part, Bold));
+			FSlateDrawElement::MakeBox(Out, Layer + 1, Room.ToPaintGeometry(FVector2f(Wide, PadHigh), FSlateLayoutTransform(FVector2f(X, (High - PadHigh) / 2.f))), Brush, ESlateDrawEffect::None, Brush->TintColor.GetSpecifiedColor() * FLinearColor(1.f, 1.f, 1.f, Tone.A));
+			FSlateDrawElement::MakeText(Out, Layer + 2, Room.ToPaintGeometry(Size, FSlateLayoutTransform(FVector2f(X + (Wide - Size.X) / 2.f, (High - Size.Y) / 2.f))), Part, Bold, ESlateDrawEffect::None,
+				Brush->OutlineSettings.Color.GetSpecifiedColor().CopyWithNewOpacity(Tone.A));
+			return;
+		}
 		if (Brush && Brush->GetResourceObject())
 		{
 			FSlateDrawElement::MakeBox(Out, Layer + 1, Room.ToPaintGeometry(FVector2f(Wide, MouseHigh), FSlateLayoutTransform(FVector2f(X, (High - MouseHigh) / 2.f))), Brush, ESlateDrawEffect::None, FLinearColor(1.f, 1.f, 1.f, Tone.A));
@@ -544,5 +601,5 @@ int32 SSiofraLine::OnPaint(const FPaintArgs& Args, const FGeometry& Room, const 
 			}
 		}
 	});
-	return Layer + 2;
+	return Layer + 3;
 }

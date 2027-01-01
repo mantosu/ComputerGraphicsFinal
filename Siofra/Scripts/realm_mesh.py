@@ -52,6 +52,19 @@ def bank(x, y):
     return np.array([g.ground(a, b, False) for a, b in zip(x.ravel().tolist(), y.ravel().tolist())]).reshape(x.shape)
 
 
+# Where one fights in the river: x, y and how far round it the bed must not lie deeper than one can still run and roll in (Calf in SiofraVisitor.cpp; depth_check.py measures it)
+FIGHTS = np.array([(*(float(v) for v in rs.at(s, off)[:2]), 2500. if kind == 'Twin' else 1000.) for kind, s, off, *_ in rs.POSTS if rs.LIFT < s < 104000])
+
+
+def shoal(x, y, h):
+    """Sand has been laid down there: what was a pool is ankle deep, and runs out gently into the deep water round it."""
+    w = np.zeros(np.shape(x))
+    for px, py, far in FIGHTS:
+        if x.min() < px + far + 500 and x.max() > px - far - 500 and y.min() < py + far + 500 and y.max() > py - far - 500:
+            w = np.maximum(w, smooth(far + 500, far, np.hypot(x - px, y - py)))
+    return np.where(h < -22, h + w * (-22 + .1 * (h + 22) - h), h)
+
+
 def ground(x, y, layer='low'):
     """Height and how far inside."""
     inside, floor, high, s, off = open_land(x, y, layer)
@@ -69,6 +82,8 @@ def ground(x, y, layer='low'):
     # A river lays its sand down flat: no bar rises more than a foot out of it, and at the water's edge the ground runs out so gently that nobody could say where it ends
     flat = np.where(h > 0, 34 * (1 - np.exp(-h / 62.)), h * (.42 + .58 * smooth(-8, -62, h))) + 3.5 * small * np.exp(-(h / 26.) ** 2)
     h = h + (flat - h) * wet
+    if layer == 'low':
+        h = shoal(x, y, h)
     h = h + (150 + 60 * mid) * smooth(420, -120, inside)      # what has fallen from the rock lies at its foot
     # Under the lift: up there an even floor round the shaft, down here a pool the raft settles in
     away = np.hypot(*(np.stack([x, y]) - rs.shaft()[0].reshape(2, *(1,) * np.ndim(x))))

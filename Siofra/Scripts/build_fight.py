@@ -37,8 +37,8 @@ def things():
     b.MATS = HOME + '/Materials'
     stone = rp.kept()
     load = lambda n: ue.load_asset(HOME + '/Materials/' + n)  # noqa: E731
-    paints = dict(SM_Chunk=load('M_BitMud'), SM_PyreStones=rp.kept('M_PyreStone', gain=.40), SM_PyreSword=load('M_PyreSword'), SM_PyreCoil=load('M_PyreCoil'), SM_LampFlame=load('M_LampFlame'), SM_Shard=load('M_Shard'), SM_DoorFrame=stone, SM_DoorLeaf=load('M_OldWood'), SM_MistWall=load('M_MistWall'), SM_RootGate=load('M_RootGate'),
-                  **dict.fromkeys(('SM_LiftRaft', 'SM_LiftStones'), rp.kept('M_LiftStone', rides=True)))
+    paints = dict(SM_Cleaver=load('M_Cleaver'), SM_Chunk=load('M_BitMud'), SM_PyreStones=rp.kept('M_PyreStone', gain=.40), SM_PyreSword=load('M_PyreSword'), SM_PyreCoil=load('M_PyreCoil'), SM_LampFlame=load('M_LampFlame'), SM_Shard=load('M_Shard'), SM_DoorFrame=stone, SM_DoorLeaf=load('M_OldWood'), SM_MistWall=load('M_MistWall'), SM_RootGate=load('M_RootGate'),
+                  SM_LiftRaft=rp.kept('M_LiftStone', rides=True), SM_LiftPlate=load('M_LiftPlate'))
     for path in sorted(glob.glob(ROOT + 'SourceAssets/Things/SM_*.glb')):
         name = os.path.splitext(os.path.basename(path))[0]
         folder = HOME + '/Things/' + name
@@ -51,7 +51,7 @@ def things():
             i.bring(path, folder)
             mesh = s.first_mesh(folder)
             n = mesh.get_editor_property('nanite_settings')
-            n.set_editor_property('enabled', name not in ('SM_Chunk', 'SM_LampFlame','SM_MistWall', 'SM_Shard', 'SM_PyreSword', 'SM_PyreCoil'))
+            n.set_editor_property('enabled', name not in ('SM_Chunk', 'SM_LampFlame','SM_MistWall', 'SM_Shard', 'SM_Cleaver', 'SM_PyreSword', 'SM_PyreCoil'))
             mesh.set_editor_property('nanite_settings', n)
             assets.set_metadata_tag(mesh, 'source_md5', digest)
         mesh.set_material(0, paints[name])

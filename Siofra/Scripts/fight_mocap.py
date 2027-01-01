@@ -18,12 +18,12 @@ FPS, step = br.FPS, br.step
 # move: (recording, [(second in the game, second of the recording)], how much of its way it goes, what the game must know).
 # The three light strokes are one recording cut in three, so each begins where the one before it ends
 TAKES = {
-    'Slash1': ('Combo', [(0, .55), (.30, .92), (.50, 1.13), (.72, 1.42), (1.06, 1.62)], 1.6, dict(hits=[(.32, .50, 1., 1., 'r')], chain=.60, free=.80, turn=.32)),
+    'Slash1': ('Combo', [(0, .55), (.30, .92), (.50, 1.13), (.72, 1.42), (1.06, 1.62)], 1.6, dict(hits=[(.32, .66, 1., 1., 'r')], chain=.60, free=.80, turn=.32)),       # it hits as long as the steel sweeps: blade_reach.py
     'Slash2': ('Combo', [(0, 1.55), (.28, 1.90), (.46, 2.13), (.70, 2.40), (1.04, 2.62)], 1.6, dict(hits=[(.28, .46, 1.05, 1., 'r')], chain=.58, free=.78, turn=.28)),
-    'Slash3': ('Combo', [(0, 2.60), (.36, 2.86), (.55, 3.07), (.85, 3.35), (1.42, 4.30)], 1.6, dict(hits=[(.39, .56, 1.45, 1.7, 'r')], chain=.95, free=1.05, turn=.38)),
-    'Heavy': ('Downward', [(0, 0), (.52, .47), (.64, .54), (.82, .70), (1.20, .95), (1.72, 1.50)], 1.8, dict(hits=[(.65, .82, 1.9, 2.4, 'r')], chain=1.24, free=1.34, turn=.62, hold=.52)),
-    'Lunge': ('JumpAttack', [(0, .30), (.32, .95), (.46, 1.20), (.72, 1.50), (1.34, 2.32)], .75, dict(hits=[(.36, .50, 1.25, 1.4, 'r')], chain=.86, free=1.02, turn=.30)),
-    'RollCut': ('Inward', [(0, .90), (.22, 1.10), (.38, 1.28), (.60, 1.50), (1.0, 2.20)], 1., dict(hits=[(.24, .38, 1., 1., 'r')], chain=.58, free=.76, turn=.24)),
+    'Slash3': ('Combo', [(0, 2.60), (.36, 2.86), (.55, 3.07), (.85, 3.35), (1.42, 4.30)], 1.6, dict(hits=[(.39, .90, 1.45, 1.7, 'r')], chain=.95, free=1.05, turn=.38)),
+    'Heavy': ('Downward', [(0, 0), (.52, .47), (.64, .54), (.82, .70), (1.20, .95), (1.72, 1.50)], 1.8, dict(hits=[(.60, .97, 1.9, 2.4, 'r')], chain=1.24, free=1.34, turn=.62, hold=.52)),
+    'Lunge': ('JumpAttack', [(0, .30), (.32, .95), (.46, 1.20), (.72, 1.50), (1.34, 2.32)], .75, dict(hits=[(.28, .67, 1.25, 1.4, 'r')], chain=.86, free=1.02, turn=.30)),
+    'RollCut': ('Inward', [(0, .90), (.22, 1.10), (.38, 1.28), (.60, 1.50), (1.0, 2.20)], 1., dict(hits=[(.24, .53, 1., 1., 'r')], chain=.58, free=.76, turn=.24)),
     'Roll': ('Roll', [(0, 0), (.80, 1.17)], .70, dict(free=.66, chain=.62, turn=0., safe=(.03, .297))),   # untouchable only while the body goes over: eight of thirty pictures a second
     'Hop': ('DodgeBack', [(0, .52), (.10, .68), (.36, 1.10), (.62, 1.90)], .9, dict(free=.44, turn=0., safe=(.02, .20))),
     'Hurt': ('Impact', [(0, 0), (.62, .95)], 1., dict(free=.44, turn=0.)),

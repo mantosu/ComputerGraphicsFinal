@@ -1,6 +1,8 @@
 #include "SiofraJourney.h"
 
 #include "SiofraKeeper.h"
+#include "SiofraOmen.h"
+#include "SiofraPad.h"
 #include "SiofraRealm.h"
 #include "SiofraScreen.h"
 #include "SiofraStag.h"
@@ -15,6 +17,7 @@
 #include "Components/DirectionalLightComponent.h"
 #include "Components/ExponentialHeightFogComponent.h"
 #include "Components/SkyLightComponent.h"
+#include "Components/SpotLightComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "DefaultLevelSequenceInstanceData.h"
 #include "Engine/Engine.h"
@@ -23,8 +26,10 @@
 #include "Engine/LevelStreamingDynamic.h"
 #include "Engine/PostProcessVolume.h"
 #include "Engine/SkeletalMesh.h"
+#include "Engine/SpotLight.h"
 #include "Engine/Texture2D.h"
 #include "Engine/World.h"
+#include "EngineUtils.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
 #include "HAL/IConsoleManager.h"
@@ -239,7 +244,7 @@ TSharedRef<SWidget> ASiofraJourney::MakeScreen()
 	// As in the game (er_antlers.png, er_title.png): a dark strip whose ends fray out like a stroke of the brush, a ring of old gold with the key in it; and the
 	// name of the place over a thin line
 	Art.Reset();
-	for (const TCHAR* Name : {TEXT("T_Strip"), TEXT("T_Ring"), TEXT("T_Frame"), TEXT("T_Rosettes"), TEXT("T_Glint"), TEXT("T_Vial"), TEXT("T_Sword"), TEXT("T_Splinter"),
+	for (const TCHAR* Name : {TEXT("T_Strip"), TEXT("T_Ring"), TEXT("T_Frame"), TEXT("T_Rosettes"), TEXT("T_Glint"), TEXT("T_Vial"), TEXT("T_Sword"), TEXT("T_Cleaver"), TEXT("T_Splinter"),
 		TEXT("T_SlotA"), TEXT("T_SlotB"), TEXT("T_SlotC"), TEXT("T_SlotD"), TEXT("T_Mouse"), TEXT("T_MouseLeft"), TEXT("T_MouseRight")})
 	{
 		FSlateBrush& Brush = Art.Add(Name);
@@ -314,7 +319,7 @@ TSharedRef<SWidget> ASiofraJourney::MakeScreen()
 							+ SOverlay::Slot().HAlign(HAlign_Center).VAlign(VAlign_Center)
 							[
 								SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Bold", 14))
-									.Text_Lambda([Me] { return Me.IsValid() ? Me->WordsKey : FText::GetEmpty(); })
+									.Text_Lambda([Me] { return !Me.IsValid() || Me->WordsKey.IsEmpty() ? FText::GetEmpty() : SiofraPad::IsIn() ? LOCTEXT("PadAsk", "Y") : Me->WordsKey; })
 									.ColorAndOpacity_Lambda([Said] { return FSlateColor(Said(Gold)); })
 							]
 						]
@@ -322,7 +327,7 @@ TSharedRef<SWidget> ASiofraJourney::MakeScreen()
 					+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
 					[
 						SNew(SSiofraLine).Font(Small).Art(&Art)
-							.Text_Lambda([Me] { return Me.IsValid() ? Me->Words : FText::GetEmpty(); })
+							.Text_Lambda([Me] { return !Me.IsValid() ? FText::GetEmpty() : SiofraPad::IsIn() && !Me->WordsPad.IsEmpty() ? Me->WordsPad : Me->Words; })
 							.Color_Lambda([Said] { return Said(Ivory); })
 					]
 				]
@@ -335,11 +340,31 @@ void ASiofraJourney::Cover(const FLinearColor& Color, float Opacity)
 	Veil = Color.CopyWithNewOpacity(FMath::Clamp(Opacity, 0.f, 1.f));
 }
 
-void ASiofraJourney::Say(const FText& Line, float Seconds, const FText& Key_)
+void ASiofraJourney::Say(const FText& Line, float Seconds, const FText& Key_, const FText& Pad)
 {
 	Words = Line;
 	WordsKey = Key_;
+	WordsPad = Pad;
 	WordsLeft = Seconds;
+}
+
+bool ASiofraJourney::WantsOut(const APlayerController* Player, float DeltaSeconds)
+{
+	if (!Player)
+	{
+		return false;
+	}
+	if (Player->WasInputKeyJustPressed(EKeys::Escape) && !(Keeper && Keeper->IsAtRest()))  // at a lamp it only closes the screen of the lamp
+	{
+		return true;
+	}
+	OutHeld = Player->IsInputKeyDown(EKeys::Gamepad_Special_Right) ? OutHeld + DeltaSeconds : 0.f;
+	if (OutHeld > .2f && Stage != EStage::Loading && Stage != EStage::Choosing && Stage != EStage::Dark)  // there it stands on the screen anyway
+	{
+		const FText Line = LOCTEXT("HoldOut", "\u7ee7\u7eed\u6309\u4f4f \uE01A \u9000\u51fa\u6e38\u620f");
+		Say(Line, .2f, {}, Line);
+	}
+	return OutHeld > 1.4f;
 }
 
 void ASiofraJourney::NamePlace(const FText& Name)
@@ -393,6 +418,10 @@ void ASiofraJourney::Load()
 	Clock = Asset<UMaterialParameterCollection>(TEXT("/Game/Stag/MPC_Ancestor"));
 	Walker = Asset<UMaterialParameterCollection>(TEXT("/Game/Journey/Fight/Materials/MPC_Walker"));
 	FilmSound = Asset<USoundBase>(FString(Sounds) + TEXT("S_Film"));
+	for (const TCHAR* Name : {TEXT("S_Battle1"), TEXT("S_Battle2"), TEXT("S_BattleSmall")})
+	{
+		FightSounds.Add(Asset<USoundBase>(FString(Sounds) + Name));  // not in the middle of a fight
+	}
 	Sheathe();
 
 	for (const FPlace& Place : AllPlaces())
@@ -443,7 +472,8 @@ void ASiofraJourney::Draw()
 	const float Before = Visitor->Harm;
 	const TMap<FName, TObjectPtr<UMaterialInterface>> Paint = {
 		{TEXT("Cloak"), Asset<UMaterialInterface>(TEXT("/Game/Stag/Materials/M_VisitorCloak"))}, {TEXT("Legs"), Asset<UMaterialInterface>(TEXT("/Game/Stag/Materials/M_VisitorLegs"))},
-		{TEXT("Glove"), Asset<UMaterialInterface>(TEXT("/Game/Stag/Materials/M_VisitorGlove"))}, {TEXT("Blade"), Asset<UMaterialInterface>(TEXT("/Game/Journey/Fight/Materials/M_Blade"))}};
+		{TEXT("Glove"), Asset<UMaterialInterface>(TEXT("/Game/Stag/Materials/M_VisitorGlove"))}, {TEXT("Blade"), Asset<UMaterialInterface>(TEXT("/Game/Journey/Fight/Materials/M_Blade"))},
+		{TEXT("Cleaver"), Asset<UMaterialInterface>(TEXT("/Game/Journey/Fight/Materials/M_Cleaver"))}};
 	Visitor->Arm(Paint);
 	Visitor->Harm = FMath::Max(Visitor->Harm, Before);
 	Visitor->bAlone = bAlone;
@@ -478,13 +508,21 @@ void ASiofraJourney::Teach()
 	struct FLesson
 	{
 		float Metre;
-		FText Line, Key;
+		FText Line, Pad;
 	};
 	static const TArray<FLesson> Lessons = {
-		{0.f, LOCTEXT("Keys", "W A S D:\u884c\u8d70      \uE000:\u8f6c\u52a8\u89c6\u89d2      Shift:\u5954\u8dd1"), {}},
-		{30.f, LOCTEXT("KeysBlade", "\uE001:\u8f7b\u51fb      \uE002:\u91cd\u51fb\uff0c\u6309\u4f4f\u84c4\u529b"), {}},
-		{58.f, LOCTEXT("KeysRoll", "\u7a7a\u683c:\u7ffb\u6eda      Q:\u9501\u5b9a\u654c\u4eba      R:\u996e\u836f"), {}},
-		{142.f, LOCTEXT("KeysFoe", "\u8fde\u7eed\u547d\u4e2d\u4f1a\u8ba9\u654c\u4eba\u8dea\u5012\uff0c\u5bf9\u7740\u80f8\u53e3\u7684\u91d1\u5149\u6309\uE001\u5904\u51b3"), {}}};
+		{0.f, LOCTEXT("Keys", "W A S D:\u884c\u8d70      \uE000:\u8f6c\u52a8\u89c6\u89d2      Shift:\u5954\u8dd1"),
+			LOCTEXT("PadKeys", "\uE018:\u884c\u8d70      \uE019:\u8f6c\u52a8\u89c6\u89d2      \u6309\u4f4f \uE011:\u5954\u8dd1")},
+		{30.f, LOCTEXT("KeysBlade", "\uE001:\u8f7b\u51fb      \uE002:\u91cd\u51fb\uff0c\u6309\u4f4f\u84c4\u529b"),
+			LOCTEXT("PadBlade", "\uE015:\u8f7b\u51fb      \uE017:\u91cd\u51fb\uff0c\u6309\u4f4f\u84c4\u529b")},
+		{58.f, LOCTEXT("KeysRoll", "\u7a7a\u683c:\u7ffb\u6eda      F:\u8df3\u8dc3      \u6309\u4f4f Ctrl:\u9632\u5fa1"),
+			LOCTEXT("PadRoll", "\u8f7b\u70b9 \uE011:\u7ffb\u6eda      \uE010:\u8df3\u8dc3      \u6309\u4f4f \uE014:\u9632\u5fa1")},
+		{92.f, LOCTEXT("KeysLock", "Q:\u9501\u5b9a\u654c\u4eba      R:\u996e\u836f"),
+			LOCTEXT("PadLock", "\u6309\u4e0b \uE019:\u9501\u5b9a\u654c\u4eba      \uE012:\u996e\u836f")},
+		{142.f, LOCTEXT("KeysFoe", "\u8fde\u7eed\u547d\u4e2d\u4f1a\u8ba9\u654c\u4eba\u8dea\u5012\uff0c\u5bf9\u7740\u80f8\u53e3\u7684\u91d1\u5149\u6309\uE001\u5904\u51b3"),
+			LOCTEXT("PadFoe", "\u8fde\u7eed\u547d\u4e2d\u4f1a\u8ba9\u654c\u4eba\u8dea\u5012\uff0c\u5bf9\u7740\u80f8\u53e3\u7684\u91d1\u5149\u6309\uE015\u5904\u51b3")},
+		{190.f, LOCTEXT("KeysBack", "\u7ed5\u5230\u4eba\u5f62\u654c\u4eba\u80cc\u540e\u6309\uE001\u80cc\u523a\uff0c\u5b83\u4eec\u4e5f\u4f1a\u8fd9\u6837\u5bf9\u4f60"),
+			LOCTEXT("PadBack", "\u7ed5\u5230\u4eba\u5f62\u654c\u4eba\u80cc\u540e\u6309\uE015\u80cc\u523a\uff0c\u5b83\u4eec\u4e5f\u4f1a\u8fd9\u6837\u5bf9\u4f60")}};
 	if (Keeper && Keeper->IsAtRest())
 	{
 		WordsLeft = FMath::Min(WordsLeft, 0.f);  // no lessons over the rest at a fire
@@ -492,7 +530,7 @@ void ASiofraJourney::Teach()
 	}
 	if (Lessons.IsValidIndex(Taught) && Keeper &&Keeper->Along() / 100.f - 4.f >= Lessons[Taught].Metre && WordsLeft <= 0.f && Since > 1.5f)
 	{
-		Say(Lessons[Taught].Line, 7.f, Lessons[Taught].Key);
+		Say(Lessons[Taught].Line, 7.f, {}, Lessons[Taught].Pad);
 		++Taught;
 	}
 }
@@ -633,6 +671,125 @@ void ASiofraJourney::HearWater(float DeltaSeconds)
 	}
 }
 
+void ASiofraJourney::HearCave(float DeltaSeconds)
+{
+	float Want = 0.f;
+	if (Keeper && Visitor && Here == Bank && !bOpen)
+	{
+		const FVector At = Visitor->GetActorLocation();
+		Want = Keeper->IsBelow() ? 0.f : 1.f;
+		for (const TCHAR* Name : {TEXT("Latch"), TEXT("Drop")})
+		{
+			const SiofraRealm::FSpot* Far = SiofraRealm::Gate(*(FString(Name) + TEXT("Far")));
+			const SiofraRealm::FSpot* Near = SiofraRealm::Gate(*(FString(Name) + TEXT("Near")));
+			if (Want > 0.f || !Far || !Near)
+			{
+				continue;
+			}
+			// Both ends lie in the open; the rock closes over the tunnel some fourteen metres further in
+			const FVector2D A(Far->X, Far->Y), Way = FVector2D(Near->X, Near->Y) - A, Off = FVector2D(At) - A;
+			const float Long = static_cast<float>(Way.Size()), In = static_cast<float>(FVector2D::DotProduct(Off, Way) / Long), Aside = static_cast<float>(FMath::Abs(FVector2D::CrossProduct(Off, Way)) / Long);
+			Want = Aside < 520.f ? Smooth(1000.f, 2000.f, FMath::Min(In, Long - In)) : 0.f;
+		}
+	}
+	const float Before = CaveNear;
+	CaveNear = FMath::FInterpConstantTo(CaveNear, Want, DeltaSeconds, .5f);
+	if (CaveNear > .01f && !Dripping)
+	{
+		if (USoundBase* Sound = Asset<USoundBase>(FString(Sounds) + TEXT("S_AirDrip")))
+		{
+			Dripping = UGameplayStatics::CreateSound2D(this, Sound, 1.f, 1.f, 0.f, nullptr, false, false);
+			if (Dripping)
+			{
+				Dripping->SetVolumeMultiplier(.001f);
+				Dripping->Play();
+			}
+		}
+	}
+	if (bAlone && (Before > .5f) != (CaveNear > .5f))
+	{
+		const FVector At = Visitor ? Visitor->GetActorLocation() : FVector::ZeroVector;
+		UE_LOG(LogSiofra, Display, TEXT("SIOFRA the water in the rock %s at %.0f, %.0f, %.0f"), CaveNear > .5f ? TEXT("runs") : TEXT("is gone"), At.X, At.Y, At.Z);
+	}
+	if (Dripping)
+	{
+		Dripping->SetVolumeMultiplier(FMath::Max(.001f, CaveNear));
+		if (CaveNear <= .01f)
+		{
+			Dripping->Stop();
+			Dripping->DestroyComponent();
+			Dripping = nullptr;
+		}
+	}
+}
+
+/**
+ * From when the lift goes down until the blue gate opens, or until they ride up again. A fight or their death takes it away within a second or so; four seconds after the last of it,
+ * it goes on from where it was.
+ */
+void ASiofraJourney::HearBelow(float DeltaSeconds)
+{
+	const bool bThere = Keeper && Visitor && Here == Bank && !bOpen && Keeper->IsBelow();
+	BelowCalm = bThere && (Keeper->InFight() || Keeper->IsGreatFight() || Visitor->IsDead()) ? 0.f : BelowCalm + DeltaSeconds;
+	const bool bWanted = bThere && BelowCalm > 4.f;
+	const float Before = BelowLoud;
+	BelowLoud = FMath::FInterpConstantTo(BelowLoud, bWanted ? 1.f : 0.f, DeltaSeconds, bWanted ? 1.f / 3.f : 1.f / 1.4f);
+	if (BelowLoud > 0.f && !Below)
+	{
+		if (USoundBase* Sound = Asset<USoundBase>(FString(Sounds) + TEXT("S_Below")))
+		{
+			Below = UGameplayStatics::CreateSound2D(this, Sound, 1.f, 1.f, 0.f, nullptr, false, false);
+			if (Below)
+			{
+				Below->SetVolumeMultiplier(.001f);
+				Below->Play();
+			}
+		}
+	}
+	const bool bTurns = (Before > 0.f) != (BelowLoud > 0.f);
+	UE_CLOG(bAlone && bTurns, LogSiofra, Display, TEXT("SIOFRA the music below %s, %.0f m over the river"), BelowLoud > 0.f ? TEXT("plays") : TEXT("waits"), Visitor ? Visitor->GetActorLocation().Z / 100. : 0.);
+	if (Below)
+	{
+		Below->SetVolumeMultiplier(FMath::Max(.001f, BelowLoud * BelowLoud));
+		if (bTurns)
+		{
+			Below->SetPaused(BelowLoud <= 0.f);
+		}
+	}
+}
+
+/** While any of the others is after them. It waits where it was from one of these fights to the next, or one would only ever hear how it begins. */
+void ASiofraJourney::HearSkirmish(float DeltaSeconds)
+{
+	const bool bThere = Keeper && Visitor && Here == Bank && !bOpen && !Visitor->IsDead() && (Keeper->Seen.GreatShown <= 0.f || Keeper->IsHalfway());  // not even for the moment in which the bar of the bearer comes. The keeper of the steles has this music until it gets its own
+	SkirmishCalm = bThere && Keeper->InFight() ? 0.f : SkirmishCalm + DeltaSeconds;
+	const bool bWanted = bThere && SkirmishCalm < 1.5f;
+	const float Before = SkirmishLoud;
+	SkirmishLoud = FMath::FInterpConstantTo(SkirmishLoud, bWanted ? 1.f : 0.f, DeltaSeconds, bWanted ? 1.f / .8f : 1.f / 2.2f);
+	if (SkirmishLoud > 0.f && !Skirmish)
+	{
+		if (USoundBase* Sound = Asset<USoundBase>(FString(Sounds) + TEXT("S_BattleSmall")))
+		{
+			Skirmish = UGameplayStatics::CreateSound2D(this, Sound, 1.f, 1.f, 0.f, nullptr, false, false);
+			if (Skirmish)
+			{
+				Skirmish->SetVolumeMultiplier(.001f);
+				Skirmish->Play();
+			}
+		}
+	}
+	const bool bTurns = (Before > 0.f) != (SkirmishLoud > 0.f);
+	UE_CLOG(bAlone && bTurns, LogSiofra, Display, TEXT("SIOFRA the music of a small fight %s"), SkirmishLoud > 0.f ? TEXT("plays") : TEXT("waits"));
+	if (Skirmish)
+	{
+		Skirmish->SetVolumeMultiplier(FMath::Max(.001f, SkirmishLoud * SkirmishLoud));
+		if (bTurns)
+		{
+			Skirmish->SetPaused(SkirmishLoud <= 0.f);
+		}
+	}
+}
+
 void ASiofraJourney::Play(const TCHAR* Sound)
 {
 	if (USoundBase* Wave = Asset<USoundBase>(FString(Sounds) + Sound))
@@ -763,12 +920,52 @@ void ASiofraJourney::Breathe(float DeltaSeconds)
 	}
 	const float Before = Metre;
 	Metre = Metre < 0.f || FMath::Abs(Now - Metre) > 60.f ? Now : FMath::FInterpTo(Metre, Now, DeltaSeconds, 1.2f);
-	if (U == Behind && FMath::Abs(Metre - Before) < .004f)
+	const float RageBefore = Rage;
+	Rage = FMath::FInterpConstantTo(Rage, Keeper && Keeper->IsLate() ? 1.f : 0.f, DeltaSeconds, Keeper && Keeper->IsLate() ? .75f : .4f);  // it is dark when the stele bursts
+	if (U == Behind && FMath::Abs(Metre - Before) < .004f && Rage == RageBefore)
 	{
 		return;
 	}
 	Behind = U;
-	const FSiofraAir This = AirAt(Metre), Far = BehindGate();
+	if (Rage != RageBefore)
+	{
+		// The one over their heads, and no other: in what order the lights come is not the same in the packed game
+		for (TActorIterator<ASpotLight> It(GetWorld()); It && !TowerLight; ++It)
+		{
+			USpotLightComponent* L = It->FindComponentByClass<USpotLightComponent>();
+			if (L && L->AttenuationRadius > 6000.f && FVector::Dist2D(L->GetComponentLocation(), Visitor->GetActorLocation()) < 3500. && L->GetComponentLocation().Z > Visitor->GetActorLocation().Z + 1000.)
+			{
+				TowerLight = L;
+				TowerThere = L->Intensity;
+				TowerColor = L->GetLightColor();
+				UE_CLOG(bAlone, LogSiofra, Display, TEXT("SIOFRA the light over the disc goes down from %.0f, %.0f cm over them"), TowerThere, L->GetComponentLocation().Z - Visitor->GetActorLocation().Z);
+			}
+		}
+		if (TowerLight)
+		{
+			const float R = FMath::SmoothStep(0.f, 1.f, Rage);
+			TowerLight->SetIntensity(TowerThere * FMath::Lerp(1.f, .16f, R));
+			TowerLight->SetLightColor(FMath::Lerp(TowerColor, FLinearColor(.50f, .42f, 1.f), .7f * R));
+			if (Rage <= 0.f)
+			{
+				TowerLight = nullptr;  // as it was; the next time it is looked for again
+			}
+		}
+	}
+	FSiofraAir This = AirAt(Metre);
+	const FSiofraAir Far = BehindGate();
+	if (Rage > 0.f)
+	{
+		// A great one has broken out: the night closes in round it and turns violet, and what burns on the floor is the brightest there is
+		const float R = FMath::SmoothStep(0.f, 1.f, Rage);
+		This.Key *= FMath::Lerp(1.f, .55f, R);
+		This.Fill *= FMath::Lerp(1.f, .5f, R);
+		This.KeyColor = FMath::Lerp(This.KeyColor, FLinearColor(.56f, .44f, 1.f), .65f * R);
+		This.Ambient *= FMath::Lerp(1.f, .90f, R);  // whom one fights, and oneself, is still to be seen
+		This.AmbientColor = FMath::Lerp(This.AmbientColor, FLinearColor(.62f, .54f, 1.f), .65f * R);
+		This.Density *= FMath::Lerp(1.f, 1.3f, R);
+		This.Haze = FMath::Lerp(This.Haze, FLinearColor(.022f, .013f, .072f), .75f * R);
+	}
 	Key->SetWorldRotation(FQuat::Slerp(This.KeyTurn.Quaternion(), Far.KeyTurn.Quaternion(), U));
 	for (int32 i = 0; i < Fills.Num(); ++i)
 	{
@@ -883,7 +1080,11 @@ void ASiofraJourney::Tick(float DeltaSeconds)
 	WordsShown = FMath::FInterpConstantTo(WordsShown, WordsLeft > 0.f ? 1.f : 0.f, DeltaSeconds, 4.f);
 
 	const APlayerController* Player = GetWorld()->GetFirstPlayerController();
-	if (Player && Player->WasInputKeyJustPressed(EKeys::Escape) && !(Keeper && Keeper->IsAtRest()))  // at a lamp it only closes the screen of the lamp
+	if (Player)
+	{
+		SiofraPad::Notice(*Player);
+	}
+	if (WantsOut(Player, DeltaSeconds))
 	{
 		UKismetSystemLibrary::QuitGame(this, nullptr, EQuitPreference::Quit, false);
 		return;
@@ -902,7 +1103,8 @@ void ASiofraJourney::Tick(float DeltaSeconds)
 			if (!bAlone && !bAsked && From == Bank && Point == INDEX_NONE && ASiofraKeeper::IsAnythingSaved())
 			{
 				bAsked = true;
-				Say(LOCTEXT("GoOn", ":\u4ece\u7bdd\u706b\u65c1\u9192\u6765            N:\u4ece\u5934\u5f00\u59cb"), 1.e6f, LOCTEXT("E", "E"));
+				Say(LOCTEXT("GoOn", ":\u4ece\u7bdd\u706b\u65c1\u9192\u6765            N:\u4ece\u5934\u5f00\u59cb"), 1.e6f, LOCTEXT("E", "E"),
+					LOCTEXT("PadGoOn", ":\u4ece\u7bdd\u706b\u65c1\u9192\u6765            \uE012:\u4ece\u5934\u5f00\u59cb"));
 				Go(EStage::Choosing);
 				break;
 			}
@@ -932,7 +1134,7 @@ void ASiofraJourney::Tick(float DeltaSeconds)
 
 	case EStage::Choosing:
 		Cover(FLinearColor::Black, 1.f);
-		if (Asked() || (Player && Player->WasInputKeyJustPressed(EKeys::N)))
+		if (Asked() || (Player && (Player->WasInputKeyJustPressed(EKeys::N) || Player->WasInputKeyJustPressed(EKeys::Gamepad_FaceButton_Left))))
 		{
 			bAfresh = !Asked();
 			Say(LOCTEXT("Loading", "\u6b63\u5728\u8f7d\u5165"), 1.e6f);
@@ -993,7 +1195,8 @@ void ASiofraJourney::Tick(float DeltaSeconds)
 		Cover(FLinearColor::Black, 1.f);
 		if (Since > Echo && WordsLeft <= 0.f)
 		{
-			Say(LOCTEXT("Again", ":\u4ece\u5934\u518d\u8d70\u4e00\u904d        Esc:\u9000\u51fa"), 1.e6f, LOCTEXT("E", "E"));
+			Say(LOCTEXT("Again", ":\u4ece\u5934\u518d\u8d70\u4e00\u904d        Esc:\u9000\u51fa"), 1.e6f, LOCTEXT("E", "E"),
+				LOCTEXT("PadAgain", ":\u4ece\u5934\u518d\u8d70\u4e00\u904d        \u6309\u4f4f \uE01A:\u9000\u51fa"));
 		}
 		if (Since > Echo && Asked())
 		{
@@ -1019,6 +1222,9 @@ void ASiofraJourney::Tick(float DeltaSeconds)
 	}
 	Breathe(DeltaSeconds);
 	HearWater(DeltaSeconds);
+	HearCave(DeltaSeconds);
+	HearBelow(DeltaSeconds);
+	HearSkirmish(DeltaSeconds);
 	if (UMaterialParameterCollectionInstance* Reeds = Walker && Here == Bank ? GetWorld()->GetParameterCollectionInstance(Walker) : nullptr)
 	{
 		const FVector Feet = Visitor->GetActorLocation() - FVector(0., 0., 88.);
@@ -1076,21 +1282,27 @@ void ASiofraJourney::Walk(float DeltaSeconds)
 			Say(No, .2f);
 		}
 		// While a great one is awake one hears nothing of the river
-		if (Keeper->IsGreatFight() != (Fight != nullptr))
+		const int32 Want = !Keeper->IsGreatFight() ? 0 : Keeper->IsLate() ? 2 : 1;
+		if (Want != FightStage)
 		{
 			if (Fight)
 			{
-				Fight->FadeOut(4.f, 0.f);
+				Fight->FadeOut(Visitor->IsDead() ? 1.f : Want ? 1.2f : 4.f, 0.f);  // the sound of their death is to be heard alone
 				Fight = nullptr;
 			}
-			else if (USoundBase* Sound = Asset<USoundBase>(FString(Sounds) + TEXT("S_Battle")))
+			FightStage = Want;
+			if (Want == 1 && Here == Bank)
 			{
-				Fight = UGameplayStatics::CreateSound2D(this, Sound);
-				if (Fight)
-				{
-					Fight->FadeIn(1.5f);
-				}
+				ASiofraOmen::Warm(Visitor);
 			}
+			// One piece until it is half beaten, and another from the moment it breaks out. The stag at the very end keeps its own
+			USoundBase* Sound = Want && !(Here == Bank && Keeper->IsHalfway()) ? Asset<USoundBase>(Here == Bank ? FString::Printf(TEXT("%sS_Battle%d"), Sounds, Want) : FString(Sounds) + TEXT("S_Battle")) : nullptr;
+			Fight = Sound ? UGameplayStatics::CreateSound2D(this, Sound) : nullptr;
+			if (Fight)
+			{
+				Fight->FadeIn(Want == 2 ? .4f : 1.5f);
+			}
+			UE_CLOG(bAlone, LogSiofra, Display, TEXT("SIOFRA the music of a great one: %d, %s"), Want, Sound ? *Sound->GetName() : TEXT("none"));
 		}
 	}
 	if (bAlone)
@@ -1474,10 +1686,34 @@ void ASiofraJourney::WalkAlone(float DeltaSeconds)
 	const FVector At = Visitor->GetActorLocation();
 	APlayerController* Player = GetWorld()->GetFirstPlayerController();
 	const auto Passes = [this, DeltaSeconds](float Second) { return Since > Second && Since - DeltaSeconds <= Second; };
+	static const bool bPad = FParse::Param(FCommandLine::Get(), TEXT("SiofraPad"));  // the keys it presses are those of a gamepad
 	// It waits a moment before it presses E, so that a picture shows what is written there
 	if (WordsShown >= 1.f && !WordsKey.IsEmpty() && Passes(FMath::FloorToFloat(Since / 2.f) * 2.f))
 	{
-		Tap(EKeys::E);
+		Tap(bPad ? EKeys::Gamepad_FaceButton_Top : EKeys::E);
+	}
+	if (bPad && FramesHere % 20 == 0)
+	{
+		Tap(EKeys::Gamepad_DPad_Up);  // does nothing, but the screen speaks of the pad then
+	}
+	if (Here == Cave && bPad)
+	{
+		// The left stick half ahead, then all the way with B held; the right one to the right and back
+		const float Yaw = Player->GetControlRotation().Yaw;
+		Press(EKeys::Gamepad_LeftY, IE_Axis, Since < .5f ? 0.f : Since < 1.4f ? .55f : 1.f);
+		Press(EKeys::Gamepad_RightX, IE_Axis, Since > 1.f && Since < 1.4f ? 1.f : Since > 1.8f && Since < 2.2f ? -1.f : 0.f);
+		if (Passes(1.4f))
+		{
+			Press(EKeys::Gamepad_FaceButton_Right, IE_Pressed, 1.f);
+		}
+		for (const float Second : {.9f, 1.4f, 2.2f})
+		{
+			if (Passes(Second))
+			{
+				UE_LOG(LogSiofra, Display, TEXT("SIOFRA pad: %.0f cm a second, the view stands at %.1f degrees"), Visitor->GetVelocity().Size2D(), Yaw);
+			}
+		}
+		return;
 	}
 	if (Here == Cave)
 	{
@@ -1551,6 +1787,11 @@ void ASiofraJourney::WalkAlone(float DeltaSeconds)
 		}
 		return;
 	}
+	static const bool bStabs = FParse::Param(FCommandLine::Get(), TEXT("SiofraStabs")) || FParse::Param(FCommandLine::Get(), TEXT("SiofraPractise"));
+	if (bStabs)
+	{
+		return;  // ASiofraVisitor::Rehearse() takes them where they are needed
+	}
 	static const bool bThings = FParse::Param(FCommandLine::Get(), TEXT("SiofraThings"));
 	if (bThings && Keeper)
 	{
@@ -1558,6 +1799,9 @@ void ASiofraJourney::WalkAlone(float DeltaSeconds)
 		if (Passes(FMath::FloorToFloat(Since / Each) * Each))
 		{
 			Keeper->SetPeace();
+			int32 First = 0;
+			FParse::Value(FCommandLine::Get(), TEXT("SiofraThing="), First);  // not from the beginning
+			Returned = FMath::Max(Returned, First);
 			if (!Keeper->TryThing(Returned++))
 			{
 				UE_LOG(LogSiofra, Display, TEXT("SIOFRA journey done, only the things"));
@@ -1595,7 +1839,7 @@ void ASiofraJourney::WalkAlone(float DeltaSeconds)
 	}
 	if (FVector Middle; Here == Bank && Keeper && Keeper->WaitsAbove(Middle))
 	{
-		// It would have run across the lift before it presses E again
+		// Onto the plate in the middle of the lift, and there it stands until it goes
 		Stuck = 0.f;
 		Visitor->GoTo.Reset();
 		if (FVector::Dist2D(At, Middle) > 60.)
@@ -1658,7 +1902,7 @@ void ASiofraJourney::Measure(float DeltaSeconds)
 		{
 			FScreenshotRequest::RequestScreenshot(FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir()) + FString::Printf(TEXT("Journey/%02d_%s.png"), Pictures++, *Visitor->Moment), true, false);
 			Visitor->Moment.Reset();
-			if (Pictures >= 40)
+			if (Pictures >= (FParse::Param(FCommandLine::Get(), TEXT("SiofraStabs")) || FParse::Param(FCommandLine::Get(), TEXT("SiofraPractise")) ? 120 : 40))
 			{
 				UE_LOG(LogSiofra, Display, TEXT("SIOFRA journey done, only the moments"));
 				UKismetSystemLibrary::QuitGame(this, nullptr, EQuitPreference::Quit, false);

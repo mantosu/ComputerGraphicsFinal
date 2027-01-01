@@ -301,14 +301,6 @@ def lights():
 
 # ---------------------------------------------------------------- what the keeper does
 def keeper():
-    def kindle(m, i):
-        m.add(piece(tape('SFX_Flame_01'), .0, 2.6, 1.25, band(60, 6000), .01, .8), 0, .7, send=.4)
-        n = int(4. * SR)
-        m.add(film.loop('Fire_Sparks01', n, 3, 1.1, band(500, 9000)) * (np.interp(np.arange(n) / SR, (0, .15, 1., 4.), (0, 1, .5, 0)))[:, None], .1, .05, send=.3)
-        x = tone(5., 61, (138.6, 4, 1.), (207.7, 5, .8), (277.2, 6, .7), (415.3, 8, .4), (554.4, 9, .3))
-        u = np.linspace(0, 1, len(x))
-        m.add(peak(x) * (np.minimum(u / .22, 1) ** 1.6 * (1 - u) ** 1.2)[:, None], .1, .75, send=.7)
-
     def rest(m, i):
         x = tone(4.6, 62, (138.6, 4, 1.), (207.7, 5, .7), (311.1, 6, .5), (415.3, 8, .3))
         u = np.linspace(0, 1, len(x))
@@ -320,18 +312,44 @@ def keeper():
             x = tone(1.9, 90 + k, (f, 7, 1.), (f * 2, 12, .25))
             m.add(peak(x) * (np.minimum(np.linspace(0, 1, len(x)) / .03, 1) * np.linspace(1, 0, len(x)) ** 2.4)[:, None], t, .6, .3 * (-1) ** k, send=.8)
 
-    def door(m, i):
-        m.add(struck(tape(METAL[0]), 1.7, 120, 5000), .62, .55, send=.3)
-        m.add(thud(0, 1.7, 1200), .60, .7, send=.3)
-        x = tape('Collapse02')
-        for k in range(4):                                                              # its foot scrapes over the stones
-            m.add(piece(x, .5 + .45 * k, 1.1, 1.7 + .1 * k, sound.peaks((95, 60, 1.), (240, 120, .6), (610, 200, .28), (1500, 700, .06)), .25, .5), .85 + .42 * k, .8, send=.4)
-        m.add(blow(1.5, 170), 2.75, .7, send=.4)
+    def knock(i, slow=1., long=.30):
+        """Heavy timber that is struck: the blow is that of a boot on stone, the notes are those of a plank."""
+        x = struck(tape('Footstep_Rock_Land01'), slow * (1 + .07 * (i % 3 - 1)), 50, 3600, long, .9)
+        return peak(shaped(x, sound.peaks((118, 40, 1.), (265, 70, .75), (590, 130, .42), (1280, 320, .16))))
 
-    def locked(m, i):
-        for t, g in ((0, 1.), (.21, .7)):
-            m.add(thud(i, 1.5, 1000), t, .9 * g, send=.3)
-            m.add(struck(tape(METAL[(i + 1) % 3]), 1.35, 200, 5000), t + .01, .4 * g, send=.35)
+    def creak(seconds, seed, *rates):
+        """Wood that sticks and slips on its hinge: the same small blow again and again, as often a second as rates say, (share of the time, times a second) ..., and the leaf sings to it."""
+        rng = np.random.default_rng(seed)
+        n = int(seconds * SR)
+        grain = fast(knock(seed, .55, .05), .035, 2.)
+        x, t = np.zeros(n + len(grain)), .01
+        while t < seconds:
+            u = t / seconds
+            k = int(t * SR)
+            x[k:k + len(grain)] += grain[:len(x) - k] * rng.uniform(.45, 1.) * (.55 + .45 * np.sin(17. * u + seed) ** 2)
+            t += rng.normal(1., .10) / np.interp(u, *zip(*rates))
+        x = shaped(x[:n], sound.peaks((205, 45, 1.), (430, 70, .9), (910, 130, .55), (1750, 300, .22), (3100, 700, .07)))
+        return peak(x) * np.sin(np.pi * np.linspace(0, 1, n) ** .8) ** .55
+
+    def door(m, i):
+        """The bar comes out of its hold, two leaves of old wood swing slowly, and stop against the stone. SiofraKeeper.cpp: they begin to turn at .75 s and stand at 2.65."""
+        m.add(piece(tape('Collapse02'), .5, .34, 1.25, sound.peaks((300, 140, 1.), (820, 260, .5), (1700, 500, .12)), .05, .5), .22, .34, send=.2)
+        m.add(knock(0, 1.1), .50, .8, -.1, send=.25)
+        m.add(knock(1, .9), .61, .5, .1, send=.25)
+        m.add(creak(1.75, 3, (0, 16), (.12, 34), (.45, 62), (.7, 48), (1, 13)), .74, .62, -.35, send=.35)
+        m.add(creak(1.45, 8, (0, 12), (.2, 41), (.6, 78), (1, 17)), .98, .40, .4, send=.35)
+        for k in range(3):                                                              # the foot of a leaf brushes over the gravel
+            m.add(piece(tape('Collapse02'), .6 + .5 * k, .9, 1.3 + .1 * k, band(160, 2200), .3, .5), .80 + .52 * k, .20, .3 * (k - 1), send=.3)
+        m.add(knock(2, 1.7, .5), 2.62, .9, -.3, send=.45)
+        m.add(knock(4, 1.5, .5), 2.70, .6, .35, send=.45)
+        m.add(blow(.9, 190), 2.62, .55, send=.4)
+
+    def lift(m, i):
+        m.add(thud(0, 1.7, 1200), .10, .7, send=.3)
+        x = tape('Collapse02')
+        for k in range(4):                                                              # the dish leaves its bed of stone
+            m.add(piece(x, .5 + .45 * k, 1.1, 1.7 + .1 * k, sound.peaks((95, 60, 1.), (240, 120, .6), (610, 200, .28), (1500, 700, .06)), .25, .5), .25 + .42 * k, .8, send=.4)
+        m.add(blow(1.5, 170), .15, .7, send=.4)
 
     def roots(m, i):
         n = int(8.4 * SR)
@@ -347,31 +365,77 @@ def keeper():
             m.add(peak(y) * np.sin(np.pi * np.linspace(0, 1, len(y))) ** 1.5, .4 + .75 * k, .26, .6 * np.sin(k * 2.1), send=.6)
         m.add(blow(2.4, 120), .2, .8, send=.4)
 
-    def dead(m, i):
-        m.add(blow(3., 110), 0, .9, send=.6)
-        elk = slowed(shaped(recordings.load('elk1')[int(3.1 * SR):int(5.2 * SR)].mean(1), band(300, 4000)), 4.2)[:int(6. * SR)]
-        m.add(peak(elk) * np.sin(np.pi * np.linspace(0, 1, len(elk)) ** .6) ** 1.6, .2, .35, send=.9)
-        x = tone(6., 63, (69.3, 3, 1.), (103.8, 4, .7), (138.6, 4, .5), (146.8, 4, .35))
-        u = np.linspace(0, 1, len(x))
-        m.add(peak(x) * (np.minimum(u / .2, 1) * (1 - u) ** 1.1)[:, None], .1, .8, send=.7)
-
     def won(m, i):
         for k, (t, f, g) in enumerate(((0, 138.6, 1.), (.0, 207.7, .8), (.5, 277.2, .8), (.9, 349.2, .7), (1.4, 415.3, .7), (2.0, 554.4, .55), (2.6, 830.6, .3))):
             x = tone(7.4 - t, 100 + k, (f, 4 + f / 130, 1.), (f * 2, 9, .2))
             u = np.linspace(0, 1, len(x))
             m.add(peak(x) * (np.minimum(u / .25, 1) ** 1.4 * (1 - u) ** 1.1)[:, None], t, .5 * g, .35 * np.sin(k * 1.7), send=.8)
         m.add(blow(2.6, 130), 0, .7, send=.6)
-    many('Kindle', 1, kindle, 6.5, .7, -7., 2.5)
+    kindle()
     many('Rest', 1, rest, 6., .7, -13., 2.5)
     many('PickUp', 1, pick_up, 4., .8, -11., 2.)
-    many('Door', 1, door, 5., .6, -6., 1.6)
-    many('Locked', 2, locked, 1.5, .5, -11., .8)
+    many('Door', 1, door, 5., .45, -7., 1.6)
+    many('Lift', 1, lift, 4.5, .6, -6., 1.6)
     many('Roots', 1, roots, 11., .7, -4., 3.)
-    many('Dead', 1, dead, 9., .8, -5., 4.)
+    died()
     many('Won', 1, won, 11., .8, -5., 4.)
 
     x, _ = sound.read(os.path.join(js.OUT, 'S_Fog.wav'))
     js.put('S_Mist0', x[int(.35 * SR):])
+
+
+def died():
+    """With the great words when the visitor dies: a finished sound that was given to us, left as it is but for its loudness. SiofraKeeper.cpp plays it straight, from nowhere."""
+    js.put('S_Dead0', recordings.load('death'), -3.)
+
+
+def kindle():
+    """A fire is lit, and the words for it come; given to us."""
+    js.put('S_Kindle0', recordings.load('kindle'), -3.9)
+
+
+def kill():
+    """The stroke that kills one of them, given to us too; SiofraFoe.cpp plays it straight."""
+    js.put('S_Kill0', recordings.load('kill'), -4.)
+
+
+def stagger():
+    """One of them has lost its poise and goes down, open for the last blow; given to us as well."""
+    js.put('S_Stagger0', recordings.load('stagger'), -4.)
+
+
+def last_blow():
+    """The blade goes in, and comes out again, given to us. Each begins just before its stroke, not with the swelling that leads there, or it would come after what one sees.
+    So far both files hold the same recording."""
+    for name, given in (('S_Thrust0', 'thrust'), ('S_PullOut0', 'pullout')):
+        x = recordings.load(given)[int(.27 * SR):].copy()
+        x[:int(.012 * SR)] *= np.linspace(0, 1, int(.012 * SR))[:, None]
+        js.put(name, x, -4.)
+
+
+def cave_water(long=40., over=.6):
+    """Water that runs somewhere in a cave, given to us: three and a half seconds of it. Pieces from different places in it, each fading into the next, make forty that go round, so that one
+    does not hear it come again."""
+    x, rng, n, c = recordings.load('cavewater')[int(.15 * SR):int(3.05 * SR)], np.random.default_rng(5), int(long * SR), int(over * SR)
+    y, at = np.zeros((n, 2)), 0
+    up = np.sin(np.linspace(0, np.pi / 2, c))[:, None]
+    while at < n:
+        size = int(rng.uniform(1.7, 2.5) * SR)
+        if n - at - (size - c) < 1.4 * SR:
+            size = n - at + c                                   # the last one ends where the first begins
+        size = min(size, len(x))
+        a = rng.integers(0, len(x) - size + 1)
+        p = x[a:a + size].copy()
+        p[:c] *= up
+        p[-c:] *= up[::-1]
+        y[np.arange(at, at + size) % n] += p
+        at += size - c
+    js.put('S_AirDrip', y * level(-27.) / np.sqrt(np.mean(y ** 2)))
+
+
+def below():
+    """The music of the river and the city below the lift, given to us; whole, only louder, so that it stands as high as the wind. It begins and ends in silence and goes round."""
+    js.put('S_Below', recordings.load('below'), -5.)
 
 
 def battle():
@@ -384,6 +448,24 @@ def battle():
     z = y[:n].copy()
     z[:c] = z[:c] * up + y[n:n + c] * up[::-1]
     js.put('S_Battle', z, -4.)
+
+
+def fights():
+    """The music of the fights, given to us: a great one until it is half beaten, then until it falls, and everybody else. As loud as the piece there was before. They go round, so
+    silence at their ends is cut off, and no gap in them is longer than half a second."""
+    for name, given, peak in (('S_Battle1', 'stage1', -5.5), ('S_Battle2', 'stage2', -6.5), ('S_BattleSmall', 'skirmish', -2.)):
+        x = recordings.load(given)
+        n = SR // 20
+        e = np.abs(x[:len(x) // n * n]).max(1).reshape(-1, n).max(1)
+        sounds = e > e.max() * (.03 if given == 'skirmish' else .004)  # that one dies away for four seconds in its middle
+        loud_, keep, quiet = np.flatnonzero(sounds), np.zeros(len(e), bool), 0
+        for i in range(loud_[0], loud_[-1] + 1):
+            quiet = 0 if sounds[i] else quiet + 1
+            keep[i] = quiet <= 10
+        y = x[:len(e) * n][np.repeat(keep, n)].copy()
+        y[:480] *= np.linspace(0, 1, 480)[:, None]
+        y[-9600:] *= np.linspace(1, 0, 9600)[:, None]
+        js.put(name, y, peak)
 
 
 BATTLE = (120., 184.)  # where it is loudest and deepest, see loud()
@@ -402,6 +484,6 @@ def loud():
 
 if __name__ == '__main__':
     os.makedirs(js.OUT, exist_ok=True)
-    every = dict(swings=swings, strikes=strikes, slams=slams, moves=moves, voices=voices, lights=lights, keeper=keeper, battle=battle)
+    every = dict(swings=swings, strikes=strikes, slams=slams, moves=moves, voices=voices, lights=lights, keeper=keeper, died=died, kindle=kindle, kill=kill, stagger=stagger, last_blow=last_blow, cave_water=cave_water, below=below, fights=fights, battle=battle)
     for one in sys.argv[1:] or every:
         (loud if one == 'loud' else every[one])()

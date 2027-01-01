@@ -160,6 +160,17 @@ def common():
     return {'Wake': WAKE, 'Hurt': FLINCH, 'HurtHard': warp(V['HurtHard'], [(0, 0), (1.5, 1.7)], .9), 'Broken': None, 'Rise': None, 'Death': None}
 
 
+# How high whoever goes on two legs has to aim (thrust() in fight_moves.py) to run the visitor through: while they are down, and from behind while they stand. final_check.py finds these
+KILLS = dict(Drag=(.4, .6), Lamp=(.3, .6), Pole=(.5, .7), Slab=(.2, .6), Twin=(.2, .5), Bearer=(.2, .3), Bare=(-1.6, -1.1))
+
+
+def kills(name):
+    """Execute: into the visitor who has been thrown down; Backstab: into their back; Stabbed: what the visitor does to it from behind."""
+    keep = lambda m: warp(m, [(0, 0), (m.long, m.long)], drop=() if name in ('Drag', 'Lamp') else ('grip', 'left'))  # noqa: E731  the others have something else in the left hand, or both on it already
+    down, back = KILLS[name]
+    return dict(Execute=keep(fm.thrust(down)), Backstab=keep(fm.thrust(back)), Stabbed=warp(V['Stabbed'], [(0, 0), (1., 1.)] + [(V['Stabbed'].long, V['Stabbed'].long)]))
+
+
 # Every kind: how it looks, how it stands ready, what it can do, what it holds, how it goes
 def ready(**more):
     d = dict(hand=(-24., -72., .92), left=(26., -74., .92), blade=(-6., -40.), blade_l=(8., -60.), grip=(0.,), hips=(0., 0., -11.), yaw=(-8.,), lean=(9.,), side=(0.,), twist=(-8.,), bend=(20.,), tilt=(0.,), look=(0., 2.), apart=(12.,),
@@ -514,7 +525,7 @@ class Kind:
         self.look, self.beast = d['look'], d.get('beast')
         moves = dict(d['moves'])
         if not self.beast:
-            moves = dict(common(), **moves)
+            moves = dict(common(), **kills(name), **moves)
         self.walks, self.told = beast_gaits() if self.beast else gaits(**d['gait'])
         self.mover = (Beast if self.beast else Mud)(body, d['ready'], dict(moves, **self.walks))
         self.moves = moves

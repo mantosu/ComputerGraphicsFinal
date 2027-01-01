@@ -28,6 +28,6 @@ $size = (Get-ChildItem $game -Recurse -File | Measure-Object Length -Sum).Sum
 if ($Zip) {
     $to = Join-Path $root 'Saved\Siofra-Windows.zip'
     if (Test-Path $to) { Remove-Item $to -Confirm:$false }
-    & tar.exe -a -c -f $to -C $root Game
+    & tar.exe -a -c -f $to --exclude 'Game/Windows/Siofra/Saved' --exclude 'Game/Windows/Engine/Saved' -C $root Game   # the saved games and logs of whoever has played it here stay here
     '{0}: {1:n2} GB' -f $to, ((Get-Item $to).Length / 1GB)
 }

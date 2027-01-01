@@ -54,7 +54,8 @@ struct FSiofraBlow
 	float Push = 1.f;
 	FVector Where = FVector::ZeroVector;
 	FVector Way = FVector::ForwardVector;  // which way the edge went
-	bool bFinal = false;                   // into somebody who is on their knees
+	bool bFinal = false;                   // into somebody who is on their knees, thrown down, or who has turned their back
+	bool bBehind = false;                  // that last one
 	FName Bone;                            // which part of them it met, if they have several (Meets)
 };
 
@@ -96,6 +97,8 @@ public:
 
 	/** Takes model, clips and numbers of a rig from /Game/Journey/Fight. Paint: a material for every slot. */
 	bool Wear(const TCHAR* RigName, const TMap<FName, TObjectPtr<UMaterialInterface>>& Paint);
+	/** Everything it wears just now, so that it stays loaded for later. */
+	void Keep(TArray<TObjectPtr<UObject>>& In) const;
 
 	/** Where a blade between two places touches them, if it does: Blade on the edge, Flesh in the middle of what it has met. Edge: how far from its middle it cuts; bLow: it goes at the
 	 *  height of a man's chest. One upright capsule, but whoever is made otherwise says so. */
@@ -146,10 +149,16 @@ public:
 	bool bShielded = false;                // nothing touches them at all
 	bool bGather = false;                  // a drawn-back stroke waits
 	float Gathered = 0.f;                  // for so many seconds so far
-	TOptional<float> Aim;                  // the yaw one turns to while one may
+	/** Or it does not wait but goes on being drawn back, slowly: from DrawFrom in the clip to where it would wait, in DrawLong seconds. Set after Do(); 0: it waits. */
+	float DrawFrom = 0.f, DrawLong = 0.f;
+	TOptional<float> Aim;                 // the yaw one turns to while one may
 	float AimSpeed = 540.f;                // degrees a second
 	float Stretch = 1.f;                   // how much of its way a clip goes
+	/** So many cm a stroke goes further than its clip, between two seconds of it. Set after Do(). */
+	float Closes = 0.f, ClosesFrom = 0.f, ClosesBy = 0.f;
 	float EdgeWide = 9.f;                  // cm from the middle of the weapon to where it still cuts
+	float BladeLong = 0.f;                 // cm from the bone at the hilt to the point, when what is in the right hand is longer than its bones say
+	float Heft = 1.f;                      // times Harm: what the weapon adds to the one who holds it
 	UPROPERTY(Transient) TArray<TObjectPtr<USoundBase>> DrySteps;
 	UPROPERTY(Transient) TArray<TObjectPtr<USoundBase>> WetSteps;
 

@@ -327,7 +327,8 @@ def code(every=200.):
     lines += ['};', 'const FSpot RealmGates[] = {'] + [spot(n, *door(n)) for n in BACK] + [spot(n, *at(v)[:2], float(at(v)[3])) for n, v in MISTS.items()]
     (px, py), _ = shaft()
     yaw = float(at(LIFT)[3])
-    lines += [spot('LiftTop', px, py, yaw, 'up'), spot('LiftFoot', px, py, yaw)] + ['};', '#endif', '']
+    lines += [spot('LiftTop', px, py, yaw, 'up'), spot('LiftFoot', px, py, yaw)]
+    lines += [spot(n + end, *at(*e)[:2], 0.) for n in BACK for end, e in zip(('Far', 'Near'), back(n))] + ['};', '#endif', '']  # both ends of the ways back, ASiofraJourney::HearCave()
     with open(os.path.join(HERE, '..', 'Source', 'Siofra', 'SiofraRealm.inl'), 'w', newline='\r\n', encoding='utf-8') as f:
         f.write('\n'.join(lines))
 

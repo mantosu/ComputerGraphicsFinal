@@ -13,6 +13,7 @@ import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import body_rig as br  # noqa: E402
+import cleaver_mesh as cleaver  # noqa: E402
 import fight_kit as kit  # noqa: E402
 import fight_mocap as fc  # noqa: E402
 import fight_moves as fm  # noqa: E402
@@ -24,7 +25,7 @@ FPS, step, unit, noise = br.FPS, br.step, br.unit, vr.noise
 CLOTH = vr.JOINTS[len(vr.BODY):]
 JOINTS = kit.BONES + CLOTH + ('blade_root', 'blade_tip')
 BLADE, BEGINS = 94., 7.5      # how long it is, and how far before the middle of the fist it begins
-PAINTS = dict(Cloak=(168., 74, 62), Legs=(120., 112, 104), Glove=(130., 92, 62), Blade=(214., 222, 235))
+PAINTS = dict(Cloak=(168., 74, 62), Legs=(120., 112, 104), Glove=(130., 92, 62), Blade=(214., 222, 235), Cleaver=(70., 150, 175))
 
 
 # ---------------------------------------------------------------- the fists
@@ -195,6 +196,9 @@ def figure(body):
     who = vr.Walker()
     gloves = fists(body)
     hilt, steel, ends = armed(body)
+    d, e = kit.held_axes(body.hands['r'])
+    top = body.rest_p[body.i['hand_r']] + body.grip['r'] + BEGINS * d
+    stone = cleaver.merged([cleaver.blade(top, d, e), cleaver.collar(top, d, e)])
     rest = np.vstack([body.rest_p[[body.i[n] for n in kit.BONES]], vr.NET[1:].reshape(-1, 3), ends])
     old = [JOINTS.index(n) for n in vr.JOINTS]
     cp, ct, cw, cuv = vr.cloak(drawn_=True)
@@ -227,7 +231,8 @@ def figure(body):
     def one(name, things):
         first = np.cumsum([0] + [len(k[0]) for k in things])
         return name, np.vstack([k[0] for k in things]), np.vstack([k[1] + i for k, i in zip(things, first)]), np.vstack([k[2] for k in things]), np.vstack([k[3] for k in things])
-    return [one('Cloak', cloak), one('Legs', dark), one('Glove', [gloves['r'], gloves['l']]), one('Blade', [(*steel, only(steel[0], 'hand_r'))])], rest, who
+    return [one('Cloak', cloak), one('Legs', dark), one('Glove', [gloves['r'], gloves['l']]), one('Blade', [(*steel, only(steel[0], 'hand_r'))]),
+            one('Cleaver', [(*stone, only(stone[0], 'hand_r'))])], rest, who             # both are always in the hand; ASiofraVisitor::Wield() shows one of them
 
 
 # ---------------------------------------------------------------- clips
@@ -324,6 +329,7 @@ def deeds(body, mover):
             res[name] = (*lib.take(name), None, None, None)
             continue
         p, _ = mover.frames(name)
+        p = fm.leap(p) if name == 'Jump' else p
         first = None
         if m.after:
             other, at = m.after

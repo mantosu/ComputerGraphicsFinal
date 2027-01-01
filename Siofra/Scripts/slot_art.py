@@ -11,6 +11,7 @@ import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import cg_mesh as cm  # noqa: E402
+import cleaver_mesh as cv  # noqa: E402
 import fighter_rig as fr  # noqa: E402
 import realm_props as rp  # noqa: E402
 import screen_art as sa  # noqa: E402
@@ -21,7 +22,7 @@ noise, step = cm.noise, sa.step
 W, H, FINE = 132, 154, 6                       # of a picture, and how many times finer it is taken. Twice as large as on a screen of 1080 lines and no more: there are no smaller copies of them, and edges would look like saws
 SIZE = W / 192                                 # the scales below are for a picture 192 wide
 LAMP = np.array((-.56, .62, .55)) / np.linalg.norm((-.56, .62, .55))
-STEEL, BRONZE, LEATHER, BONE, GLASS, CORD = range(6)
+STEEL, BRONZE, LEATHER, BONE, GLASS, CORD, STAR = range(7)
 
 
 def turn(x=0., y=0., z=0.):
@@ -178,7 +179,10 @@ def paint(photo):
     bronze = bronze * (1 - green) + np.array((.050, .085, .068)) * green
     lay(BRONZE, bronze, room(n, .30) * np.array((.85, .60, .34)) * (.34 * worn * lit)[..., None])
     lay(LEATHER, np.array((.085, .050, .031)) * (1 + .5 * fine)[..., None], (.055 * gloss(n, 14) * lit)[..., None] * np.array((1., .85, .7)))
-    lay(CORD, np.array((.125, .090, .056)) * (1 + .5 * fine)[..., None], 0.)
+    bright = step(.62, .93, uv[..., 0])[..., None]                                              # the stone of the Wakecleaver, ground along its edge
+    stone = np.array((.040, .050, .070)) * (1 + .6 * coarse + .3 * fine)[..., None] * (1 - bright) + np.array((.26, .29, .32)) * bright
+    lay(STAR, stone, room(n, .30) * ((.10 + .45 * bright[..., 0]) * (.35 + .65 * lit) * open_)[..., None])
+    lay(CORD,np.array((.125, .090, .056)) * (1 + .5 * fine)[..., None], 0.)
     # Antler: grey brown in the furrows, pale where it is rubbed, darker towards the broken end
     pale = step(-.55, .75, high + .5 * (open_ - .7))
     bone = np.array((.135, .098, .066)) * (1 - pale[..., None]) + np.array((.50, .425, .315)) * pale[..., None]
@@ -198,6 +202,22 @@ def sword():
     photo = Photo(parts, turn(z=-34.) @ turn(y=26.) @ turn(x=-10.), 2.85, (8.6, 12.6))
     rgb, _, _ = paint(photo)
     return photo.done(rgb)
+
+
+def cleaver():
+    """The Wakecleaver, shorter and wider than it is, like the sword."""
+    d, e = np.array((0., 1., 0.)), np.array((1., 0., 0.))
+    f, size = np.cross(d, e), .54
+    parts = [(k[0], k[1], k[2], LEATHER if i == 1 else BRONZE) for i, k in enumerate(vr.grip(np.zeros(3), d, f, e, 6.))]
+    parts += [(*cv.blade(np.zeros(3), d, e, size, 2.3), STAR), (*cv.collar(np.zeros(3), d, e, 1.), STAR)]
+    photo = Photo(parts, turn(z=-34.) @ turn(y=20.) @ turn(x=-8.), 2.75, (9.6, 13.6))
+    rgb, lit, open_ = paint(photo)
+    x, y = photo.uv[..., 0], photo.uv[..., 1]
+    vein = np.exp(-((x + .14) / .05) ** 2) * step(.03, .12, y) * step(1., .8, y)
+    grains = np.random.default_rng(5).random(photo.kind.shape)
+    stars = blur((grains > .9991).astype(float), 2) * 14 * (x < .5)
+    glow = np.where(photo.kind == STAR, np.clip(vein + stars, 0, 1), 0.)[..., None]
+    return photo.done(rgb * (1 - .6 * glow) + glow * np.array((.07, .36, .52)))
 
 
 def splinter():
@@ -315,13 +335,13 @@ def over(ground, rgb, a):
 
 
 def main():
-    pics = dict(T_Sword=sword(), T_Splinter=splinter(), T_Vial=vial(), **{'T_Slot' + k: slate(i + 1.) for i, k in enumerate('ABCD')})
+    pics = dict(T_Sword=sword(), T_Cleaver=cleaver(),T_Splinter=splinter(), T_Vial=vial(), **{'T_Slot' + k: slate(i + 1.) for i, k in enumerate('ABCD')})
     for name, (rgb, a) in pics.items():
         sa.tga(os.path.join(sa.HOME, name + '.tga'), rgb, a)
     # As painted, and below as small as on the screen, on a dark and on a pale ground
     sheet = np.zeros((H + 20, 4 * (W + 10), 3)) + np.array((.16, .19, .27))
     sheet[:, 2 * (W + 10):] = (.50, .47, .52)
-    for i, (k, what) in enumerate(zip('ABCD', (None, 'T_Splinter', 'T_Vial', 'T_Sword'))):
+    for i, (k, what) in enumerate(zip('ABCD', ('T_Cleaver', 'T_Splinter', 'T_Vial', 'T_Sword'))):  # the first place is empty in the game
         view = sheet[10:10 + H, 5 + i * (W + 10):5 + i * (W + 10) + W]
         over(view, *pics['T_Slot' + k])
         if what:

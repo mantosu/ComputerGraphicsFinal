@@ -24,8 +24,11 @@ public:
 	static void Row(ASiofraBody* From, const FVector& Begin, const FVector& Way, int32 Count, float Every, float Harm, float Warns = .55f);
 	/** Steles round whoever is meant: the first right where they stand, the others about them, each a little later. */
 	static void Grove(ASiofraBody* From, const FVector& Middle, int32 Count, float Wide, float Harm, float Warns = .85f);
-	/** A wave of so many cm a second, as far as Reach; Late: seconds until it starts. */
+	/** A wave of so many cm a second, as far as Reach; Late: seconds until it starts. Without Harm it only looks like one. */
 	static void Wave(ASiofraBody* From, const FVector& Middle, float Reach, float Speed, float Harm, float Late = 0.f);
+
+	/** Draws a triangle of the wave that nobody can see, or the engine would only make ready to paint it while the first one is already running, and that one would be missing. */
+	static void Warm(ASiofraBody* Near);
 
 	virtual void Tick(float DeltaSeconds) override;
 
@@ -40,7 +43,19 @@ private:
 	static ASiofraOmen* Make(ASiofraBody* From, const FVector& At, float Harm);
 	void Plant(const FVector& At, float In, float Size);
 	void Grow(FStele& S, float DeltaSeconds);
+	/** What it was like under the wave when it was so far out. The joints of the floor go on glowing there for a while. */
+	struct FRing
+	{
+		float Far = 0.f;
+		TArray<float> High, There, Wet;  // the floor, how much of a floor there is, 0 to 1, and whether it is water: that has no joints
+	};
 	void Run(float DeltaSeconds);
+	void Feel(FRing& R) const;
+	void Draw(const FRing& Front, float Left);
+	TArray<FRing> Rings;
+	UPROPERTY(Transient) TArray<TObjectPtr<UPointLightComponent>> Riders;  // lights that run along with it
+	bool bFelt = false;
+	float Stays = 0.f;  // at least so many seconds
 	void Hurt(const FVector& Where, const FVector& Way, ASiofraBody& On, float Shakes) const;
 	bool Ground(const FVector& At, float& Height) const;
 

@@ -20,6 +20,7 @@ struct FSiofraSeen
 	float Struck = 0.f;      // 1 when they have just been hurt, for the red at the edges
 	bool bLow = false;       // little life left
 	int32 Sips = 0, MaxSips = 0, Shards = 0;
+	int32 Wields = 0;        // 0 the sword, 1 the Wakecleaver
 	TOptional<FVector2D> Lock;
 	float LockSince = 0.f;
 	TArray<FBar> Bars;
@@ -55,11 +56,11 @@ public:
 
 private:
 	TAttribute<const FSiofraSeen*> Seen;
-	const FSlateBrush *Frame = nullptr, *Rosettes = nullptr, *Glint = nullptr, *Vial = nullptr, *Slots[4] = {}, *Sword = nullptr, *Splinter = nullptr;
+	const FSlateBrush *Frame = nullptr, *Rosettes = nullptr, *Glint = nullptr, *Vial = nullptr, *Slots[4] = {}, *Sword = nullptr, *Cleaver = nullptr, *Splinter = nullptr;
 	FSlateFontInfo Small, Name, Count, Tally, TallyBig, Huge, HugeLatin, Title, Choice;
 };
 
-/** One line of words. U+E000, U+E001 and U+E002 in it are drawn as a mouse, its left key and its right key. */
+/** One line of words. U+E000, U+E001 and U+E002 in it are drawn as a mouse, its left key and its right key, those of SiofraPad.h as buttons of a gamepad. */
 class SSiofraLine : public SLeafWidget
 {
 public:
@@ -75,7 +76,7 @@ public:
 	virtual int32 OnPaint(const FPaintArgs& Args, const FGeometry& Room, const FSlateRect& Cut, FSlateWindowElementList& Out, int32 Layer, const FWidgetStyle& Style, bool bEnabled) const override;
 
 private:
-	/** Calls Do(words, picture, x, width) for every piece and gives the width of all of them. One of words and picture is empty. */
+	/** Calls Do(words, picture, x, width) for every piece and gives the width of all of them. One of words and picture is empty; both: a button with its name on it. */
 	float Pieces(TFunctionRef<void(const FString&, const FSlateBrush*, float, float)> Do) const;
 
 	TAttribute<FText> Text;

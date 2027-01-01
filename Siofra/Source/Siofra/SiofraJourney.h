@@ -92,11 +92,19 @@ private:
 	void Breathe(float DeltaSeconds);
 	void Hear(const TCHAR* Loop, float Seconds);
 	void HearWater(float DeltaSeconds);
+	/** Water that runs in the rock: up in the refuge, and in the tunnels of the two ways back. */
+	void HearCave(float DeltaSeconds);
+	/** The music of all that lies below the lift, while nobody is after them. */
+	void HearBelow(float DeltaSeconds);
+	void HearSkirmish(float DeltaSeconds);
 	void Play(const TCHAR* Sound);
 	bool Asked() const;
 
 	void Cover(const FLinearColor& Color, float Opacity);
-	void Say(const FText& Line, float Seconds, const FText& Key = FText::GetEmpty());
+	/** Pad: the same for whoever plays with a gamepad, if it names keys. */
+	void Say(const FText& Line, float Seconds, const FText& Key = FText::GetEmpty(), const FText& Pad = FText::GetEmpty());
+	/** Escape, or the menu button held for a moment: a pad is easily touched by mistake. */
+	bool WantsOut(const APlayerController* Player, float DeltaSeconds);
 	void NamePlace(const FText& Name);
 	TSharedRef<SWidget> MakeScreen();
 
@@ -113,11 +121,18 @@ private:
 	UPROPERTY(Transient) TObjectPtr<ALevelSequenceActor> Projector;
 	UPROPERTY(Transient) TObjectPtr<UAudioComponent> Air;
 	UPROPERTY(Transient) TObjectPtr<UAudioComponent> Lapping;  // the water, as loud as it is near
+	UPROPERTY(Transient) TObjectPtr<UAudioComponent> Dripping;
+	UPROPERTY(Transient) TObjectPtr<UAudioComponent> Skirmish;  // the music while the lesser ones are after them
+	UPROPERTY(Transient) TObjectPtr<UAudioComponent> Below;   // the music down there; it waits where it was while they fight
 	UPROPERTY(Transient) TObjectPtr<USoundBase> FilmSound;
+	UPROPERTY(Transient) TArray<TObjectPtr<USoundBase>> FightSounds;
 	UPROPERTY(Transient) TObjectPtr<AActor> BlueMist;
 	UPROPERTY(Transient) TObjectPtr<UExponentialHeightFogComponent> Fog;
 	UPROPERTY(Transient) TObjectPtr<UDirectionalLightComponent> Key;
 	UPROPERTY(Transient) TArray<TObjectPtr<UDirectionalLightComponent>> Fills;
+	UPROPERTY(Transient) TObjectPtr<class USpotLightComponent> TowerLight;  // what falls from the hanging tower on the disc where the bearer stands
+	float TowerThere = 0.f;
+	FLinearColor TowerColor = FLinearColor::White;
 	UPROPERTY(Transient) TObjectPtr<USkyLightComponent> Ambient;
 	UPROPERTY(Transient) TObjectPtr<APostProcessVolume> Grade;
 	UPROPERTY(Transient) TMap<FName, FSlateBrush> Art;  // screen_art.py; the screen holds pointers into it, so nothing is added after MakeScreen()
@@ -138,7 +153,11 @@ private:
 	TArray<float> MirrorsBefore;  // what the engine had set, while the film has its own
 	FSiofraAir River;             // as the level of the bank has it
 	TArray<float> FillsThere;
-	float WaterNear = 0.f;
+	float WaterNear = 0.f, CaveNear = 0.f;
+	int32 FightStage = 0;         // which piece of music Fight is: 1 until a great one is half beaten, 2 from then on, 0 none
+	float Rage = 0.f;             // how much the air has changed because a great one has broken out, 0 to 1
+	float SkirmishLoud = 0.f, SkirmishCalm = 100.f;
+	float BelowLoud = 0.f, BelowCalm = 100.f; // how loud that music is, 0 to 1, and for how many seconds nothing has been in its way
 	float Behind = -1.f;          // 0 at the river, 1 behind the gate
 	float Blue = 1.f;             // how much is left of the mist in the blue gate
 	bool bOpen = false, bNamed = false, bAfresh = false;
@@ -147,8 +166,8 @@ private:
 
 	TSharedPtr<SWidget> Screen;
 	FLinearColor Veil = FLinearColor::Black;
-	FText Words, WordsKey, PlaceName;
-	float WordsLeft = 0.f, WordsShown = 0.f, NameSince = 1.e6f;
+	FText Words, WordsKey, WordsPad, PlaceName;
+	float WordsLeft = 0.f, WordsShown = 0.f, NameSince = 1.e6f, OutHeld = 0.f;
 
 	// The walk without anybody at the keys
 	bool bAlone = false;

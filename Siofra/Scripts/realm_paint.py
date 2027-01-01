@@ -195,6 +195,24 @@ def blade():
     return finish(m)
 
 
+def cleaver():
+    """The Wakecleaver (cleaver_mesh.py): dark stone, ground bright along its edge, small stars in it and one vein of the river. uv.x: -1 back, 1 edge, 3 what one holds; uv.y along it."""
+    m = b.new_material('M_Cleaver')
+    m.set_editor_property('used_with_skeletal_mesh', True)
+    pins = {'U': node(m, 'TextureCoordinate'), 'T': node(m, 'Time')}
+    code = NOISE + 'float held=step(2.,U.x), x=U.x; float2 at=float2(x*4.6,U.y*112.); float big=f.fbm(float3(at*.16,3.)), small=f.fbm(float3(at*.9,8.)), rim=smoothstep(.78,.96,x)*(1-held);\n'
+    out(custom(m, code + 'float3 stone=lerp(float3(.008,.011,.020),float3(.030,.038,.058),saturate(big*.7+small*.6-.15)); float3 grip=lerp(float3(.020,.012,.008),float3(.060,.036,.022),small);'
+                         'return lerp(lerp(stone,float3(.42,.47,.52),rim*(.65+.35*small)),grip,held);', pins), 'MP_BASE_COLOR')
+    out(custom(m, code + 'return lerp(lerp(.84-.18*big,.34,rim),.70,held);', pins, scalar=True), 'MP_ROUGHNESS')
+    out(custom(m, code + 'return rim*.9;', pins, scalar=True), 'MP_METALLIC')
+    out(custom(m, code + 'return lerp(.16,.5,rim);', pins, scalar=True), 'MP_SPECULAR')  # else the lamp over the shoulder makes pale iron of it
+    out(custom(m, code + 'float2 c=floor(at*float2(2.2,.9)), g=frac(at*float2(2.2,.9))-.5; float h=frac(sin(dot(c,float2(127.1,311.7)))*43758.5453), o=frac(h*91.7);'
+                         'float star=step(.90,h)*exp(-dot((g-.5*float2(o-.5,frac(h*37.)-.5))*float2(1.,2.4),(g-.5*float2(o-.5,frac(h*37.)-.5))*float2(1.,2.4))*90.)*(.6+.4*sin(T*(1.+2.*o)+40.*h));'
+                         'float vein=exp(-pow((x+.14)/.035,2.))*smoothstep(.03,.12,U.y)*smoothstep(1.,.80,U.y)*(.55+.45*f.n(float3(U.y*16.-T*.55,1.,2.)));'
+                         'return (1-held)*(1-rim)*(star*float3(.55,.80,1.)*2.4+vein*float3(.08,.60,1.)*6.);', pins), 'MP_EMISSIVE_COLOR')
+    return finish(m)
+
+
 # ---------------------------------------------------------------- what flies
 def blood(name):
     """A picture of blood_art.py as a texture; brought in again only if it was painted anew."""
@@ -228,9 +246,9 @@ def masks(m, n, color, alpha):
 
 def bits():
     for name, code, sharp in (('M_BitSpark', 'return float3(15.,6.2,1.7)*f*1.6;', 1.6), ('M_BitMote', 'return float3(.9,3.6,6.4)*f*1.3;', 2.6),
-                              ('M_BitGold', 'return float3(9.6,5.0,1.05)*f*1.5;', 2.0)):
+                              ('M_BitGold', 'return float3(9.6,5.0,1.05)*f*1.5;', 2.0), ('M_BitStar', 'return float3(1.1,1.5,6.0)*f*smoothstep(60.,320.,PD);', 2.6)):
         m = b.new_material(name, unlit=True)
-        s.soft_spark(m, code, {}, sharp)
+        s.soft_spark(m, code, {'PD': node(m, 'PixelDepth')} if name == 'M_BitStar' else {}, sharp)
         finish(m)
     for name, color, rough in (('M_BitMud', (.040, .032, .025), .42), ('M_BitDrop', (.36, .46, .56), .12)):
         m = b.new_material(name)
@@ -541,30 +559,59 @@ float rim=pow(1.-saturate(dot(v,n_)),3.), foot=exp(-max(SD-PD,0.)/16.);
 
 
 def quake():
-    """What runs outwards when a great one stamps (ASiofraOmen::Run()): cold light out of the joints of the floor. uv: metres along it; -1 to 0 over the floor behind it, 0 to 1 up.
-    Red of the points: how much of it is left. It is torn by the paint, not by the mesh: teeth in the mesh looked like cut paper."""
+    """What runs outwards when a great one stamps (ASiofraOmen::Draw()): starlight out of the joints of the floor. uv: the angle round its middle; -1 to 0 over the floor behind it, the
+    longer ago the further down, 0 to 1 up. Points: red, how much of it is left; green, which of its three curtains. It only adds light: with a skin of its own it was a fence of glass.
+    The joints belong to the floor, not to the wave: they stay where they are, flare up when it passes and cool down from white over blue to violet."""
     m = b.new_material('M_Quake', unlit=True, two_sided=True)
-    m.set_editor_property('blend_mode', ue.BlendMode.BLEND_TRANSLUCENT)
+    m.set_editor_property('blend_mode', ue.BlendMode.BLEND_ADDITIVE)
     m.set_editor_property('use_translucency_vertex_fog', False)
-    pins = {'U': node(m, 'TextureCoordinate'), 'T': node(m, 'Time'), 'I': node(m, 'VertexColor'), 'SD': node(m, 'SceneDepth'), 'PD': node(m, 'PixelDepth'),
-            'V': node(m, 'CameraVectorWS'), 'N': node(m, 'VertexNormalWS')}
-    code = NOISE + """
-float turned=smoothstep(.06,.62,abs(dot(normalize(V.xy+1e-5),normalize(N.xy+1e-5))));  // it goes out where one looks along it, or its two sides stood there like those of a glass
-float up=max(U.y,0.), back=saturate(-U.y), w=f.fbm(float3(U.x*1.3,up*1.1-T*1.1,3.));
-float n=f.fbm(float3(U.x*3.6+w*1.8,up*1.5-T*2.6,T*.5)), high=.30+.75*f.fbm(float3(U.x*.9,T*.8,11.));
-float tongue=smoothstep(0.,.34,n+.30-up/high)*(1.-smoothstep(.55,1.,up)), foot=exp(-up*9.);
-float crack=pow(saturate(1.-abs(f.fbm(float3(U.x*1.7,U.y*2.2,29.))-.5)*9.),2.), trail=pow(1.-back,2.6)*(.10+.75*crack);
-float a=(U.y>=0.?saturate(tongue*(.10+.55*n)+.60*foot)*turned:.60*trail)*I.r*saturate((PD-20.)/60.)*(U.y>=0.?1.:saturate((SD-PD)/3.+.4));
-"""
-    out(custom(m, code + 'return lerp(float3(.05,.17,.34),float3(.34,.56,.70),saturate(foot+trail*.4+.25*n*tongue));', pins), 'MP_EMISSIVE_COLOR')
-    out(custom(m, code + 'return a;', pins, scalar=True), 'MP_OPACITY')
+    pins = {'U': node(m, 'TextureCoordinate'), 'T': node(m, 'Time'), 'I': node(m, 'VertexColor'), 'PD': node(m, 'PixelDepth'),
+            'V': node(m, 'CameraVectorWS'), 'N': node(m, 'VertexNormalWS'), 'P': node(m, 'WorldPosition')}
+    out(custom(m, NOISE + """
+float near_=smoothstep(30.,170.,PD);
+if(U.y<0.){
+  float back=saturate(-U.y);
+  float2 g=P.xy/118.+.55*(float2(f.fbm(float3(P.xy/95.,3.)),f.fbm(float3(P.xy/95.,17.)))-.5), c=floor(g); float one=9., two=9.;
+  for(int i=-1;i<=1;i++) for(int j=-1;j<=1;j++){ float2 o=c+float2(i,j); float d=length(o+float2(f.h(float3(o,1.)),f.h(float3(o,2.)))-g); if(d<one){ two=one; one=d; } else two=min(two,d); }
+  float edge=two-one, own=f.fbm(float3(P.xy/160.,T*.35)), heat=pow(1.-back,1.7)*saturate(.25+1.5*own);
+  float broken=smoothstep(.36,.62,f.fbm(float3(P.xy/74.,41.))), joint=exp(-edge*lerp(44.,90.,back))*(.06+.94*broken), glow=exp(-edge*6.)*.05, flash=exp(-back*16.);
+  float3 hue=lerp(float3(.75,.95,1.15),float3(.14,.40,1.25),smoothstep(0.,.22,back)); hue=lerp(hue,float3(.34,.12,.95),smoothstep(.25,.85,back));
+  float foam=pow(saturate(1.-abs(f.fbm(float3(P.xy/46.+own*2.5,T*.9))-.5)*6.),2.)*exp(-back*4.5)*.42;  // on water: torn light that is soon gone
+  joint=lerp(joint,foam,I.b);
+  return hue*(joint*1.7+glow+flash*(.03+.34*own*own))*smoothstep(0.,.07,back)*heat*I.r*near_;
+}
+float seed=I.g*31., up=U.y; float2 ring=float2(cos(U.x),sin(U.x))*9.+seed;
+float turned=smoothstep(.08,.80,abs(dot(normalize(V.xy+1e-5),normalize(N.xy+1e-5))));  // seen along itself every curtain is a wall
+float w=f.fbm(float3(ring*1.1,up*1.3-T*1.5)), high=.20+1.0*smoothstep(.28,.72,f.fbm(float3(ring*.5,T*.9+seed)));
+near_*=smoothstep(200.,760.,PD)*.85+.15;  // what runs at the lens itself must not hide the one who stamps
+float v=f.fbm(float3(ring*1.9+5.,up*3.-T*2.2));
+float a=f.fbm(float3(ring*1.7+w*2.6,up*2.6-T*3.1+v*1.5)), b_=f.fbm(float3(ring*4.2+v*5.,up*5.5-T*5.2+w*4.)), h=up/high;  // it curls: with its noise drawn out upwards it was hair
+float body=a*.62+b_*.38, lick=smoothstep(0.,.30,body+.24-h*.72)*smoothstep(1.,.62,up);
+float thread=pow(saturate(1.-abs(b_-.5)*5.),3.)*lick;                                    // fine bright threads where it tears
+float foot=exp(-up*26.);
+float3 hue=lerp(float3(.16,.46,1.10),float3(.05,.19,1.00),smoothstep(.03,.34,h)); hue=lerp(hue,float3(.30,.08,.90),smoothstep(.34,1.0,h));
+return (hue*(lick*pow(body,3.)*1.5+thread*.75*(1.-.5*h))+float3(.34,.66,1.10)*foot*(.05+1.5*a*a))*I.r*turned*near_;""", pins), 'MP_EMISSIVE_COLOR')
     return finish(m)
+
+
+def tail():
+    """One grain of the fine dust the lift loses (ASiofraKeeper::Trail()). uv: -1 to 1 from its middle; colour and alpha of the points: its light. Faint: no bloom round it."""
+    m = b.new_material('M_LiftTail', unlit=True, two_sided=True)
+    m.set_editor_property('blend_mode', ue.BlendMode.BLEND_ADDITIVE)
+    out(custom(m, 'float r=dot(U.xy,U.xy); return I.rgb*I.a*3.2*exp(-r*4.5)*smoothstep(1.,.5,r);', {'U': node(m, 'TextureCoordinate'), 'I': rgba(m)}), 'MP_EMISSIVE_COLOR')
+    return finish(m)
+
+
+def plate():
+    """The stone in the middle of the lift that one steps on: like the rest of it, but what is cut into it breathes in the colours of the sky, so that one sees it is alive."""
+    return s.cleft_material('M_LiftPlate', (2.6, 1.05), mossy=0., bumps=.62, more=HEWN, scans=('mossy_rock', 'mossy_rock', 'brown_mud'), fine=.85, grit=(.015, .11), apart=True, rides=True,
+                            shine='return lerp(float3(.05,.34,.80),float3(.34,.20,.95),.5+.5*sin(T*.9+U.y*60.))*smoothstep(.30,.95,U.x)*(1.1+.7*sin(T*2.1));')
 
 
 def foes():
     """All that build_fight.py needs."""
     b.MATS = HOME + '/Materials'
-    for make in (mud, stone, iron, rags, core, blade, bits, flame, pyre, omen, quake, shard, mist):
+    for make in (mud, stone, iron, rags, core, blade, cleaver, bits, flame, pyre, omen, quake, shard, mist, tail, plate):
         make()
     return things()
 

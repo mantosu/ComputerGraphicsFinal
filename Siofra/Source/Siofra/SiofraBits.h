@@ -11,7 +11,7 @@ class UProceduralMeshComponent;
 class USoundAttenuation;
 class USoundBase;
 
-enum class ESiofraBit : uint8 { Spark, Mote, Mud, Drop, Blood, Gold, Ash, Num };  // Ash: what a great one goes to when it is dead
+enum class ESiofraBit : uint8 { Spark, Mote, Mud, Drop, Blood, Gold, Ash, Star, Num };  // Ash: what a great one goes to when it is dead; Star: what burns on it when it has broken out, and on its wave
 
 /** Sparks, motes of cold light, mud, drops of water, jets of blood, and the sounds that belong to a place. One of it is there for everybody. */
 UCLASS()
@@ -34,6 +34,8 @@ public:
 	void Flash(const FVector& At, const FLinearColor& Color, float Strength);
 	/** One of a group of sounds, S_<Name>0, 1, ..., heard from its place. */
 	void Sound(const TCHAR* Name, const FVector& At, float Loud = 1.f, float Pitch = 1.f);
+	/** A finished sound as it is: from nowhere, and always at the same pitch. */
+	void Plain(const TCHAR* Name);
 	/** Somebody else's foot: heard only from a few metres. */
 	void Tread(USoundBase* Foot, const FVector& At, float Loud, float Pitch);
 

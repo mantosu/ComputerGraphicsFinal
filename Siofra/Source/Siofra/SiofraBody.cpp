@@ -103,7 +103,7 @@ void ASiofraBody::ClimbSoftly(float DeltaSeconds, FVector OldLocation, FVector O
 	// The capsule is on top of a step at once; the body follows within a few frames
 	const FVector Way = GetActorLocation() - OldLocation;
 	const double Walked = GetVelocity().Size2D() * DeltaSeconds * 1.3 + .5;  // no slope one can walk rises more than that
-	if (FMath::Abs(Way.Z) > Walked)
+	if (FMath::Abs(Way.Z) > Walked && !GetCharacterMovement()->IsFalling())
 	{
 		StepLag.Z -= Way.Z;
 	}
@@ -185,6 +185,15 @@ bool ASiofraBody::Wear(const TCHAR* RigName, const TMap<FName, TObjectPtr<UMater
 	return true;
 }
 
+void ASiofraBody::Keep(TArray<TObjectPtr<UObject>>& In) const
+{
+	In.Add(GetMesh()->GetSkeletalMeshAsset());
+	for (const auto& [Name, Clip] : Clips)
+	{
+		In.Add(Clip);
+	}
+}
+
 bool ASiofraBody::Wear(USkeletalMesh* Model, const FSiofraRigTime& Times, const TMap<FName, UAnimSequence*>& Row, UAnimSequence* Stands, const TMap<FName, TObjectPtr<UMaterialInterface>>& Paint)
 {
 	Rig = nullptr;
@@ -236,7 +245,7 @@ void ASiofraBody::Do(FName Name, float FadeIn, float From)
 		}
 	}
 	Time = From;
-	Gathered = 0.f;
+	Gathered = DrawFrom = DrawLong = Closes = 0.f;
 	bGather = false;
 	LastHit = INDEX_NONE;
 	bRang = bLoose = false;
@@ -319,7 +328,15 @@ void ASiofraBody::Tick(float DeltaSeconds)
 	if (Now)
 	{
 		const float Before = Time;
-		Time += DeltaSeconds * Tempo;
+		if (Now->Hold > 0.f && bGather && DrawLong > 0.f && Before >= DrawFrom && Before < Now->Hold)
+		{
+			Time = FMath::Min(Before + DeltaSeconds * Tempo * (Now->Hold - DrawFrom) / DrawLong, Now->Hold);
+			Gathered += DeltaSeconds * Tempo;
+		}
+		else
+		{
+			Time += DeltaSeconds * Tempo;
+		}
 		if (Now->Hold > 0.f && bGather && Before <= Now->Hold && Time > Now->Hold)
 		{
 			Gathered += Time - Now->Hold;
@@ -384,7 +401,8 @@ void ASiofraBody::Go(float DeltaSeconds, float Before)
 	{
 		return;
 	}
-	const double Speed = DeltaSeconds > 1.e-5f ? (WayAt(Time) - WayAt(Before)) * Stretch / DeltaSeconds : 0.;
+	const float More = Closes > 0.f ? Closes * (FMath::SmoothStep(ClosesFrom, ClosesBy, Time) - FMath::SmoothStep(ClosesFrom, ClosesBy, Before)) : 0.f;
+	const double Speed = DeltaSeconds > 1.e-5f ? ((WayAt(Time) - WayAt(Before)) * Stretch + More) / DeltaSeconds : 0.;
 	FVector Way = GetActorForwardVector().GetSafeNormal2D() * Speed;
 	if (!Way.IsNearlyZero(1.))
 	{
@@ -410,6 +428,10 @@ bool ASiofraBody::Blade(bool bLeft, FVector& Hilt, FVector& End) const
 	}
 	Hilt = C->GetBoneLocation(Bones[bLeft][0]);
 	End = C->GetBoneLocation(Bones[bLeft][1]);
+	if (!bLeft && BladeLong > 0.f)
+	{
+		End = Hilt + (End - Hilt).GetSafeNormal() * BladeLong;
+	}
 	return true;
 }
 
@@ -565,7 +587,7 @@ void ASiofraBody::Strike(ASiofraBody& Other, const FSiofraHitTime& Hit, const FV
 	Struck.Add(&Other);
 	const float More = 1.f + .55f * FMath::Clamp(Gathered / 1.1f, 0.f, 1.f);
 	FSiofraBlow Blow;
-	Blow.Harm = Harm * Hit.Strength * More;
+	Blow.Harm = Harm * Heft * Hit.Strength * More;
 	Blow.Shake = Shake * Hit.Strength * Hit.Push * More;
 	Blow.Push = Hit.Push;
 	Blow.Where = Where;
