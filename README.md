@@ -29,3 +29,7 @@
 ## 已知限制
 
 本机检测到 Intel Iris Xe Graphics，OpenGL 4.3 上下文、编译、交互、路径追踪累积、OIT、PPLL 和 BVH 测试均已通过。机器上没有 Unreal Editor，因此 `Unreal` 目录完成了源码和材质脚本，尚未在 UE5 编辑器内完成打包验证。打开 UE5.5 工程后，先运行 `Unreal/materials.py` 生成四个材质，再将 `Content/Data` 中的 OBJ/MTL 导入场景。
+
+## Siofra
+
+`Siofra` 是另一个用 UE 5.6 做的可玩关卡，不用装 UE 就能玩。怎么下载、怎么进游戏见 [Siofra/README.md](Siofra/README.md)。

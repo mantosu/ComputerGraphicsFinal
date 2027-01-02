@@ -44,9 +44,17 @@
 | 来访者踩水 | wet footsteps | Bia12 | CC0 | https://freesound.org/people/Bia12/sounds/583756/ |
 | 鹿踩水（录的是马），来访者踩水时垫底 | R13-24-Horse in Water Then Land | craigsmith | CC0 | https://freesound.org/people/craigsmith/sounds/479696/ |
 
+主角死亡、出现 YOU DIED 时的音效由组员提供，12 月 31 日加入，文件是 `SourceAssets/RecordedSounds/given/death.mp4`，只调了音量。升降梯下去以后的背景音乐也由组员提供，同一天加入，文件是同一文件夹里的 `below.mp4`，整段循环，只调了音量。击杀敌人时的音效也由组员提供，1 月 1 日加入，文件是 `kill.mp4`，只调了音量；敌人韧性被打空、倒下时的 `stagger.mp4` 和点亮篝火时的 `kindle.mp4` 也一样。山洞里的流水声 `cavewater.mp4` 切成小段重新拼成 40 秒的循环；处决时刺入的 `thrust.mp4` 和拔出的 `pullout.mp4` 去掉了开头 0.27 秒，这两个文件目前是同一段录音。战斗音乐也由组员提供，1 月 1 日加入：负碑者剩一半血以前用 `stage1.mp4`，之后用 `stage2.mp4`，跟其他敌人打的时候用 `skirmish.mp4`，守碑者暂时也用这段。三段都是循环播放，只调了音量、去掉了首尾和中间太长的静音。以上各段的原作者、出处和许可还没有记录，需要补上。
+
 配乐要求的署名格式：'Shadows and Dust' by Scott Buckley - released under CC-BY 4.0. www.scottbuckley.com.au
 
 我们做的改动：配乐只用了 5 分 23.8 秒之后的一分钟，中间没有剪接，只调了音量，首尾加了淡入淡出；鹿鸣放慢 1.9 倍，叠了一层低八度的，再垫上另一段鹿鸣里最低沉的部分，加了山洞的回声；脚步和踩水切成一步一步，按画面里落脚的时刻重新排，稍微放慢；马蹚水的录音去掉了底噪，配鹿的时候放慢 1.5 到 1.8 倍。做法在 `Scripts/recordings.py` 和 `Scripts/ancestor_sound.py`。
+
+## 主角的战斗动作
+
+主角的轻击、重击、跑动攻击、翻滚、后跳、受击、倒地、跪下起身、站立和行走，取自 [Mixamo](https://www.mixamo.com)（Adobe）的动作捕捉素材，2026 年 12 月 31 日下载，文件在 `SourceAssets/Mixamo`。使用条款以 Mixamo 网站为准。
+
+我们做的改动：只用骨骼动作，没有用它的人物模型；按主角的骨架重新对位，剪出要用的片段，调整快慢和前进距离，首尾接到同一个站姿。处决、喝药、推门、拾取和被击倒仍是我们自己写的动作。做法在 `Scripts/mixamo.py` 和 `Scripts/fight_mocap.py`。
 
 ---
 

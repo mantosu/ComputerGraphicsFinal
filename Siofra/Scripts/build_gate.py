@@ -32,10 +32,42 @@ float left_=smoothstep(0.,.14,Blue*1.12-eaten)*saturate(Blue*9.), burn=left_*(1.
 k=max(sheet*(.75+1.1*n),spill*.30)*left_;
 c=lerp(float3(.008,.034,.100),float3(.060,.300,.620),smoothstep(.38,.70,n))+float3(.30,.72,1.)*(.42*thread*smoothstep(.30,.60,n)+.95*rim*(.35+.9*run)+1.1*burn);
 """
-GOLD = SHEET % (FROM, 'float edge=(z>0.?(length(float2(q.y/285.,z/700.))-1.)*285.:abs(q.y)-285.)-12.;  // the hole in the flowstone (ROOT there)') + """
-k=max(sheet*(.75+1.1*n),spill*.28);
-c=lerp(float3(.020,.017,.006),float3(.40,.185,.026),smoothstep(.40,.70,n))+float3(1.,.60,.19)*(.40*thread*smoothstep(.32,.62,n)+.55*rim*(.35+.9*run));
-"""
+# The golden one is painted: broad strokes of a brush in four layers, the largest deepest, that follow a slow whirl and rise with it. Each has one colour, the furrows of its
+# hairs, and an edge where the paint stands up. Before, it was made of fine rising threads, and looked like fur.
+STROKES = """
+float way=d.x<0.?-1.:1.; float3 paint=float3(.150,.094,.038);
+for(int l=0;l<4;l++){
+  float deep=l==0?36.:l==1?12.:l==2?-12.:-34., size=l==0?165.:l==1?112.:l==2?76.:50.;
+  float3 s=o+d*max(0.,(way*deep-o.x)/d.x);                     // the layers lie one behind the other and shift as one walks
+  float2 at=float2(s.y,s.z+box.z%+f), p=at-float2(9.*sin(T*.10+l*2.),T*(5.+2.5*l)), cell=floor(p/size);
+  float near=saturate(1300./(length(s-o)+1.));                 // far off the hairs would only flicker
+  for(int y=-1;y<=1;y++) for(int x=-1;x<=1;x++){
+    float2 id=cell+float2(x,y);
+    float3 own=float3(f.h(float3(id,l*7.+1.3)),f.h(float3(id,l*7.+2.6)),f.h(float3(id,l*7.+4.1)));
+    float2 mid=(id+.5+(own.xy-.5)*.7)*size, w=(mid+at-p)/300., r=p-mid;
+    float turn=(f.n(float3(w*.9,T*.035+l*.3))-.5)*5.2+.9+(own.z-.5)*.7; float2 e=float2(cos(turn),sin(turn));
+    float u=dot(r,e)/size, v=dot(r,float2(-e.y,e.x))/size; v+=(own.x-.5)*.8*u*u;
+    float hair=lerp(.5,f.n(float3(v*26.,u*1.3,own.y*40.+l*9.)),near);
+    float on=smoothstep(1.,.80,abs(v)/.31+.22*(hair-.5))*smoothstep(1.,.62,abs(u)/.80+.45*(hair-.5));
+    float tone=saturate(f.fbm(float3(w*1.15,l*.35+T*.03))*1.9-.42+(own.z-.5)*.36);
+    float3 ink=lerp(float3(.070,.044,.026),float3(.140,.084,.032),smoothstep(0.,.35,tone));
+    ink=lerp(ink,float3(.250,.158,.058),smoothstep(.30,.65,tone)); ink=lerp(ink,float3(.400,.300,.155),smoothstep(.68,1.,tone));
+    ink=lerp(ink,float3(.085,.098,.110),.55*step(.86,own.y)*(1.-tone));   // now and then a cool one, or the gold looks flat
+    ink*=(.84+.32*hair)*(1.+.30*smoothstep(.14,.28,v)-.20*smoothstep(.14,.28,-v));
+    paint=lerp(paint,ink,on*(l==0?1.:.90));
+  }
+}
+""" % FROM
+GOLD = """
+float z=q.z+box.z%+f;
+float edge=(z>0.?(length(float2(q.y/285.,z/700.))-1.)*285.:abs(q.y)-285.)-12.;  // the hole in the flowstone (ROOT in gate_mesh.py)
+k=1.25*smoothstep(46.,42.,abs(q.x))*smoothstep(3.,-9.,edge);                      // an even slab, as if behind glass: its faces do not move
+c=paint+float3(1.,.72,.36)*.15*exp(-abs(edge+9.)/13.);
+""" % FROM
+
+
+def gold():
+    return k.veil('M_GoldenGate', GOLD_BOX, GOLD, 26., .97, 40, first=STROKES)
 
 
 def burns(title, name):
@@ -85,6 +117,7 @@ def blue(meshes, stone, x, y):
 
 def golden(meshes, rock, x, flicker):
     stand(meshes['SM_GateRoot'], rock, 'GateRoot', 'Gate', (x, 0, 0))
-    mist(k.veil('M_GoldenGate', GOLD_BOX, GOLD, 26., .97, 40), GOLD_BOX, 'GoldenGate', 'Gate', x, 0)
+    mist(gold(), GOLD_BOX, 'GoldenGate', 'Gate', x, 0)
     for dx, y, z, power in ((-190, -110, 250, 22.), (-190, 120, 330, 22.), (-230, 0, 640, 26.)):
         glow('GoldGlow', 'Gate', (x + dx, y, z), power, (1., .58, .17), 2300, 90, flicker)  # far over the floor
+

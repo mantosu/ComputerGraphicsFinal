@@ -4,6 +4,7 @@
 
 S_StepStone, S_StepCave, S_StepWet   six single steps of each kind; the game picks one when a foot comes down
 S_AirBank, S_AirRoad, S_AirCave      what the three places sound like, each without a beginning or an end
+S_AirWater                           the same for the water of the first, heard only near it
 S_Fog                                going through the mist of a gate
 S_Touch                              the hand on the antlers, until everything is white
 S_Film                              the sound of the film from the moment one is in the mist (Through), as ancestor_sound.py mixed it
@@ -106,7 +107,9 @@ def places():
     n = int((LOOP + 5) * SR)
 
     def bank(m):
-        m.add(film.loop('Starter_Wind06', n, 11, 1.6, band(70, 1800)), 0, level(-37), send=.3)
+        m.add(film.loop('Starter_Wind06', n, 11, 1.6, band(70, 1800)), 0, level(-34), send=.3)
+
+    def water(m):  # over the wind, and only where there is water: SiofraJourney.cpp
         lapping(m, 60, 34., 330, 2300, -25)
         drops(m, 400)
 
@@ -118,7 +121,7 @@ def places():
         m.add(film.loop('Starter_Wind06', n, 4, 2.6, band(45, 420)), 0, level(-36), send=.35)
         m.add(film.loop('Steam01', n, 7, 3.2, band(90, 1300)) * (.75 + .25 * sound.drift(n, .5, 8))[:, None], 0, level(-40), send=.45)
         drops(m, 500)
-    for name, make in (('S_AirBank', bank), ('S_AirRoad', road), ('S_AirCave', hall)):
+    for name, make in (('S_AirBank', bank), ('S_AirWater', water), ('S_AirRoad', road), ('S_AirCave', hall)):
         put(name, endless(echoing(make, LOOP + 3.5)) * 1.6)
 
 

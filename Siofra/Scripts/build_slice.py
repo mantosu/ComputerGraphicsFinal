@@ -56,8 +56,14 @@ def import_generated():
         n = mesh.get_editor_property('nanite_settings')
         # Translucent parts cannot use Nanite, and thin ones must reach ray-traced reflections unsimplified
         nanite = not name.startswith(('SM_BossWalker', 'SM_BossWeaver', 'SM_DragonGas', 'SM_LakeSheet', 'SM_Bolt'))  # nor can water
-        if n.get_editor_property('enabled') != nanite:
+        thin = name.startswith(('SM_Leaf', 'SM_Creeper'))  # from afar fewer leaves have to be larger ones, or a tree goes bald
+        if n.get_editor_property('enabled') != nanite or thin:
             n.set_editor_property('enabled', nanite)
+            if thin:
+                try:
+                    n.set_editor_property('shape_preservation', ue.NaniteShapePreservation.PRESERVE_AREA)
+                except Exception:  # noqa: BLE001 - its name before 5.6
+                    n.set_editor_property('preserve_area', True)
             mesh.set_editor_property('nanite_settings', n)  # builds it anew; StaticMeshEditorSubsystem is not there without a window
         assets.set_metadata_tag(mesh, 'source_md5', digest)
         assets.save_loaded_asset(mesh, False)
@@ -190,8 +196,27 @@ def instance(name, parent, textures=None, scalars=None, tint=None):
     return i
 
 
-def ground_material():
-    m = b.new_material('M_Ground')
+# The two kilometres before the bank lie higher than any water, so there it is not the height that says where pebbles lie and where mud: patches of a few metres do. Between them
+# are flat places in which rain has stayed, and the hue goes slowly from one to the other
+REALM_GROUND = """
+float z=P.z, a=M1.r, c=M2.r;
+float field=.5+.5*sin(P.x*.0041+1.7*sin(P.y*.0026)+2.6*a)*sin(P.y*.0047+1.3*sin(P.x*.0031)+2.6*c);
+float slow=.5+.5*sin(P.x*.00083+1.9*sin(P.y*.00061))*sin(P.y*.00097+1.4*sin(P.x*.00071));
+float3 w=float3(max(smoothstep(62.,12.,z+(c-.5)*60.),smoothstep(.56,.74,field+(c-.45)*.7)), .55, max(smoothstep(.44,.6,a)*smoothstep(0.,45.,z)*.6,.95*smoothstep(.44,.24,field+(a-.45)*.6)));
+float3 h=float3(HA.r,HB.r,HC.r);
+float3 k=w+h*.55; float top=max(k.x,max(k.y,k.z))-.16;
+k=max(k-top,0.)*step(.01,w); k/=dot(k,1.);
+// Along the water: silt where it laps, then a dark wet band whose edge wanders, then stones that are dry and pale
+float lap=z+(c-.45)*9.+(a-.42)*7.;
+float silt=smoothstep(7.,1.,lap)*smoothstep(-60.,-6.,z)*.62; k=lerp(k,float3(.12,.10,.78),silt);
+float height=dot(k,h);
+float wet=max(max(smoothstep(15.,5.,lap),.38*smoothstep(46.,14.,z+(a-.35)*50.)),.55*k.z*smoothstep(.62,.30,field));
+float pool=.88*smoothstep(.0,.14,(c-.52)*1.1+(a-.42)*.9-height*.34-.06+.10*(slow-.75)-.10*smoothstep(90.,160.,z))*smoothstep(.955,.992,N.z)*smoothstep(4.,16.,z);
+"""
+
+
+def ground_material(title='M_Ground', realm=False):
+    m = b.new_material(title)
     m.set_editor_property('used_with_nanite', True)
     layers = [(k, name, 1 / g.TILE[k]) for k, name in
               (('A', 'ganges_river_pebbles'), ('B', 'river_small_rocks'), ('C', 'brown_mud'))]
@@ -215,12 +240,15 @@ float height=dot(k,h);
 float wet=saturate(1.-(z-8.-(a-.35)*90.)/42.);
 float pool=smoothstep(.0,.10,(c-.52)*1.1+(a-.42)*.9-height*.34)*smoothstep(.93,.985,N.z)*smoothstep(4.,16.,z)*smoothstep(130.,80.,z);
 """
+    if realm:
+        code = REALM_GROUND
     out(custom(m, code + """
 float3 col=DA.rgb*k.x+DB.rgb*k.y+DC.rgb*k.z;
 col=lerp(col,dot(col,float3(.3,.59,.11)).xxx,.62)*float3(.80,.92,1.02);
-float moss=smoothstep(.5,.72,c*.6+a*.5+(.5-height)*.35)*smoothstep(35.,85.,z)*(1.-pool);
+float moss=smoothstep(%s,c*.6+a*.5+(.5-height)*.35)*smoothstep(35.,85.,z)*(1.-pool);
 col=lerp(col,float3(.038,.042,.022)*(.3+1.5*height),moss*.65);
-return col*lerp(.8,.36,max(wet,pool));""", dict(pins, **{'D' + x: look[x]['D'] for x in 'ABC'})), 'MP_BASE_COLOR')
+%s
+return col*lerp(.8,.36,max(wet,pool));""" % (('.60,.82', 'col*=lerp(float3(.86,.96,1.10),float3(1.16,1.02,.86),slow)*lerp(.78,1.30,smoothstep(.25,.75,field));') if realm else ('.5,.72', '')), dict(pins, **{'D' + x: look[x]['D'] for x in 'ABC'})), 'MP_BASE_COLOR')
     out(custom(m, code + """
 float r=RA.r*k.x+RB.r*k.y+RC.r*k.z;
 return lerp(lerp(clamp(r,.5,1.),.2,wet*.85),.04,pool);""",
@@ -263,11 +291,62 @@ for(int i=0;i<4;i++){
 return col;"""
 
 
+REALM_SKY = """
+struct F {
+  float h(float3 p){ return frac(sin(dot(p,float3(127.1,311.7,74.7)))*43758.5453); }
+  float n(float3 p){
+    float3 i=floor(p),f=frac(p); f=f*f*(3-2*f);
+    return lerp(lerp(lerp(h(i),h(i+float3(1,0,0)),f.x),lerp(h(i+float3(0,1,0)),h(i+float3(1,1,0)),f.x),f.y),
+                lerp(lerp(h(i+float3(0,0,1)),h(i+float3(1,0,1)),f.x),lerp(h(i+float3(0,1,1)),h(i+float3(1,1,1)),f.x),f.y),f.z);
+  }
+  float fbm(float3 p){ float s=0,a=.5; for(int k=0;k<5;k++){ s+=a*n(p); p=p*2.03+7.1; a*=.5; } return s; }
+} f;
+float3 d=-normalize(V);
+// The wake: three currents of light come up from the horizon all round and wind into one great whorl overhead, so that whichever way the river
+// turns there is one before whoever walks it, and one in the water
+float e=saturate(d.z), t=2.5*e+.4*(f.fbm(d*2.3+9.)-.5), cs=cos(t), sn=sin(t);
+float2 q=float2(d.x*cs-d.y*sn,d.x*sn+d.y*cs);
+float w=f.fbm(d*4.7+2.), a=atan2(q.y,q.x);
+float near=.5+.5*cos(3.*a+2.4*(f.fbm(float3(q*2.2,e*1.5)+4.)-.5)-1.1);
+float band=pow(near,2.2), core=pow(near,11.);
+float3 along=float3(normalize(q+1e-4)*5.5,e*1.6);                                      // long threads that run with the current
+float thread=pow(1.-abs(2.*f.fbm(along*1.7+w*.8)-1.),5.), fine=pow(1.-abs(2.*f.fbm(along*4.3+w*1.7+3.)-1.),7.);
+// Down to what a pixel can show: without it the clouds look like a small picture that was blown up
+float3 bent=d+.035*(float3(f.n(d*17.),f.n(d*17.+40.),f.n(d*17.+80.))-.5);
+float grain=f.fbm(bent*27.), wisp=pow(1.-abs(2.*f.fbm(bent*21.+w*2.)-1.),3.);
+float cloud=smoothstep(.34,.78,f.fbm(d*3.1+w*.9)+.42*(grain-.48));
+float lanes=smoothstep(.50,.62,f.fbm(along*2.6+w*2.+11.)+.34*(grain-.48))*smoothstep(.1,.7,band);
+float eye=exp(-dot(q,q)*7.)*step(0.,d.z);
+float3 col=lerp(float3(.0050,.0125,.0330),float3(.0022,.0034,.0140),smoothstep(-.05,.55,d.z));
+float3 tint=lerp(float3(.085,.042,.270),float3(.010,.125,.205),smoothstep(.40,.72,f.fbm(d*3.0+3.)+.12*sin(3.*a)));
+float rich=lerp(.45,1.75,smoothstep(.30,.70,grain))+.9*wisp*band;
+col+=cloud*tint*(.12+.55*band)*rich;
+col+=tint*(.85*thread*band+1.5*fine*core)*lerp(.6,1.5,smoothstep(.3,.7,grain))+core*float3(.060,.062,.150)*(.25+.8*w*w)*rich;
+col+=eye*float3(.060,.110,.200)*(.6+1.2*thread)*rich;
+col*=1.-.74*lanes;
+for(int k=0;k<6;k++){                                                                  // from the scattered ones to the dust of them that lies in the currents
+  float s=k<5?60.+k*58.:430.;
+  float3 p=d*s,c=floor(p);
+  float3 o=float3(f.h(c),f.h(c+17.),f.h(c+31.))*.6+.2;
+  float keep=step(k<5?.950-.06*band-.15*core:1.02-.13*band-.30*core*cloud,f.h(c+53.))*(1.-.8*lanes), m=f.h(c+97.);
+  float r=length(frac(p)-o)/s*(k<5?1750.-800.*pow(m,8.):1600.);                        // the bright ones are larger, or all look like the same grain of salt
+  col+=keep*exp(-r*r*1.6)*lerp(float3(.4,.7,1.),float3(1.,.86,.74),f.h(c+71.))*(k<5?.10+.5*m*m*m+6.*pow(m,24.):.08+.30*m*m);
+}
+for(int j=0;j<2;j++){                                                                  // and few that are large, each with a breath of light round it
+  float s=11.+j*8.;
+  float3 p=d*s+j*31.7,c=floor(p), o=float3(f.h(c),f.h(c+17.),f.h(c+31.))*.4+.3;
+  float r=length(frac(p)-o)/s, m=f.h(c+97.), keep=step(.93,f.h(c+53.))*smoothstep(.30,.10,r*s);
+  col+=keep*lerp(float3(.45,.72,1.),float3(1.,.84,.70),f.h(c+71.))*(.35+m*m)*(9.*exp(-r*r*9e5)+.07*exp(-r*520.)+.010*exp(-r*90.));
+}
+return lerp(float3(.006,.017,.042),col,smoothstep(-.10,.06,d.z));"""
+
+
 def star_material():
-    """Over the river teal and violet; once one has come through the cleft it has turned into the lighter violet over the road (ROAD_SKY)."""
+    """Over the two kilometres before the bank a deep blue with a river of stars in it (REALM_SKY); over the river teal and violet; once one has come through the cleft it has
+    turned into the lighter violet over the road (ROAD_SKY)."""
     m = b.new_material('M_SliceStars', unlit=True, two_sided=True)
     view = node(m, 'CameraVectorWS')
-    river = custom(m, """
+    river = """
 struct F {
   float h(float3 p){ return frac(sin(dot(p,float3(127.1,311.7,74.7)))*43758.5453); }
   float n(float3 p){
@@ -291,8 +370,14 @@ for(int k=0;k<4;k++){
   col+=keep*exp(-r*r*1.6)*lerp(float3(.4,.7,1.),float3(1.,.88,.75),f.h(c+71.))*(.12+4.5*pow(f.h(c+97.),12.));
 }
 return lerp(float3(.022,.030,.085),col,smoothstep(-.10,.20,d.z));  // never quite black at the edge of the world
-""", {'V': view})
-    out(custom(m, 'return lerp(A,B,smoothstep(17300.,19300.,C.x));', {'A': river, 'B': custom(m, ROAD_SKY, {'V': view}), 'C': node(m, 'CameraPositionWS')}), 'MP_EMISSIVE_COLOR')
+"""
+    # Only the one that is seen is worked out: all three for every pixel would cost thrice as much
+    out(custom(m, 'struct R_ { float3 go(float3 V){ %s } } realm_;\nstruct A_ { float3 go(float3 V){ %s } } river_;\nstruct B_ { float3 go(float3 V){ %s } } road_;' % (REALM_SKY, river, ROAD_SKY) + """
+float a=smoothstep(600.,6000.,C.x), b=smoothstep(17300.,19300.,C.x); float3 res=0;
+[branch] if(a<1.) res+=(1.-a)*realm_.go(V);
+[branch] if(a>0.&&b<1.) res+=a*(1.-b)*river_.go(V);
+[branch] if(b>0.) res+=b*road_.go(V);
+return res;""", {'V': view, 'C': node(m, 'CameraPositionWS')}), 'MP_EMISSIVE_COLOR')
     return finish(m)
 
 
@@ -369,40 +454,60 @@ def flame_proxy_material():
     return finish(m)
 
 
-def cleft_material(title='M_CleftRock', sizes=(5.2, 2.3), gain=.78, streaks=0., mossy=.75, veins=1., bumps=1., tint=(.80, .87, .98)):
-    """Bare rock mapped from three sides, coloured like the scanned cliffs it stands next to."""
+def cleft_material(title='M_CleftRock', sizes=(5.2, 2.3), gain=.78, streaks=0., mossy=.75, veins=1., bumps=1., tint=(.80, .87, .98), more='', shine='', fine=0.,
+                   scans=('marble_rock_01', 'mossy_rock', 'marble_rock_01'), grit=(.04, .42), apart=False, rides=False):
+    """Bare rock mapped from three sides, coloured like the scanned cliffs it stands next to. more: HLSL that changes the colour col before it gets wet; shine: HLSL that
+    returns what glows on it. Both may use U (uv of the mesh) and T (time). fine: metres of a third, small picture, the grain one sees when one stands before it; grit: how dark and how bright that one is.
+    apart: every hewn stone (its number is below zero in U.x) is cut from another place of the rock, so that no crack runs on from one into the next.
+    rides: for a thing that moves: the picture lies on the thing and not on the world, or it would slide over the stone; and it is never wet from below."""
     m = b.new_material(title, two_sided=True)
+    also = {k: node(m, kind) for k, kind, sign in (('U', 'TextureCoordinate', 'U.'), ('T', 'Time', 'T*')) if sign in more + shine}
+    cut = {'U': node(m, 'TextureCoordinate')} if apart else {}
+    moved = 'float o=U.x<-.0005?floor(-U.x*997.):0.; P+=frac(o*float3(.6180,.7549,.5698))*float3(1310.,1730.,1490.);\n' if apart else ''
     m.set_editor_property('used_with_nanite', True)
     m.set_editor_property('tangent_space_normal', False)
     p, n = node(m, 'WorldPosition'), node(m, 'VertexNormalWS')
+    lies = n                                               # the normal that says from which side the picture comes
+    if rides:
+        there = node(m, 'TransformPosition', transform_source_type=ue.MaterialPositionTransformSource.TRANSFORMPOSSOURCE_WORLD, transform_type=ue.MaterialPositionTransformSource.TRANSFORMPOSSOURCE_LOCAL)
+        lies = node(m, 'Transform', transform_source_type=ue.MaterialVectorCoordTransformSource.TRANSFORMSOURCE_WORLD, transform_type=ue.MaterialVectorCoordTransform.TRANSFORM_LOCAL)
+        if not mel.connect_material_expressions(p, '', there, '') or not mel.connect_material_expressions(n, '', lies, ''):
+            raise RuntimeError('cannot connect what rides in ' + title)
+        p = custom(m, 'return P+float3(0.,0.,2000.);', {'P': there})
     look = {}
-    for tag, name, metres in (('A', 'marble_rock_01', sizes[0]), ('B', 'mossy_rock', sizes[1])):
+    for tag, name, metres in (('A', scans[0], sizes[0]), ('B', scans[1], sizes[1])) + ((('C', scans[2], fine),) if fine else ()):
         for axis, uv in (('X', 'P.yz'), ('Y', 'P.xz'), ('Z', 'P.xy')):
-            at = custom2(m, 'return %s/%f;' % (uv, metres * 100), {'P': p})
+            at = custom2(m, moved + 'return %s/%f;' % (uv, metres * 100), dict(cut, P=p))
             look['D' + tag + axis] = sample(m, tex(name + '_Diffuse'), at)
             look['N' + tag + axis] = sample(m, tex(name + '_nor_dx'), at, 'NORMAL')
     big = sample(m, tex('brown_mud_Displacement'), world_uv(m, 17.), 'MASKS')
     code = """
-float3 w=pow(abs(N),5.); w/=dot(w,1.);
+float3 w=pow(abs(M),5.); w/=dot(w,1.);
 float3 L=float3(.3,.59,.11);
 float a=dot(DAX.rgb*w.x+DAY.rgb*w.y+DAZ.rgb*w.z,L), c=dot(DBX.rgb*w.x+DBY.rgb*w.y+DBZ.rgb*w.z,L);
 float wet=saturate(1.-(P.z-20.-(G.r-.4)*150.)/90.);
 float moss=smoothstep(.55,.95,N.z+(c-.2)*1.2)*smoothstep(900.,60.,P.z);
 """
-    colors = {k: v for k, v in look.items() if k[0] == 'D'}
+    small = 'float grit=dot(DCX.rgb*w.x+DCY.rgb*w.y+DCZ.rgb*w.z,L); col*=lerp(.62,1.42,smoothstep(%f,%f,grit));' % grit if fine else ''
+    colors = dict({k: v for k, v in look.items() if k[0] == 'D'}, M=lies, **also)
     # Rain marks: the same noise stretched along the vertical
     rain = sample(m, tex('brown_mud_Displacement'), custom2(m, 'return float2((P.x+P.y)/260.,P.z/2100.);', {'P': p}), 'MASKS')
     out(custom(m, code + """
 float3 col=lerp(.17,lerp(a,c,.45),%f)*float3(%f,%f,%f)*lerp(.55,1.05,G.r)*%f;
 col*=1.-%f*smoothstep(.42,.62,Q.r)*(1.-abs(N.z));
 col=lerp(col,float3(.036,.04,.021)*(.3+2.6*c),moss*%f);
-return col*lerp(1.,.45,wet);""" % ((veins,) + tint + (gain, streaks, mossy)), dict(pins_of(p, n, big), Q=rain, **colors)), 'MP_BASE_COLOR')
+%s
+%s
+return col*lerp(1.,.45,wet);""" % ((veins,) + tint + (gain, streaks, mossy, more, small)), dict(pins_of(p, n, big), Q=rain, **colors)), 'MP_BASE_COLOR')
+    if shine:
+        out(custom(m, code + shine, dict(pins_of(p, n, big), Q=rain, **colors)), 'MP_EMISSIVE_COLOR')
     out(custom(m, code + 'return lerp(lerp(.78,.95,moss),.24,wet);', dict(pins_of(p, n, big), **colors), scalar=True), 'MP_ROUGHNESS')
     out(custom(m, """
-float3 w=pow(abs(N),5.); w/=dot(w,1.);
+float3 w=pow(abs(M),5.); w/=dot(w,1.);
 float2 x=(NAX.xy+NBX.xy*.8)*w.x, y=(NAY.xy+NBY.xy*.8)*w.y, z=(NAZ.xy+NBZ.xy*.8)*w.z;
-return normalize(N+(float3(0,x.x,x.y)+float3(y.x,0,y.y)+float3(z.x,z.y,0))*%f);""" % bumps,
-               dict({'N': n}, **{k: v for k, v in look.items() if k[0] == 'N'})), 'MP_NORMAL')
+%s
+return normalize(N+(float3(0,x.x,x.y)+float3(y.x,0,y.y)+float3(z.x,z.y,0))*%f);""" % ('x+=NCX.xy*.75*w.x; y+=NCY.xy*.75*w.y; z+=NCZ.xy*.75*w.z;' if fine else '', bumps),
+               dict({'N': n, 'M': lies}, **{k: v for k, v in look.items() if k[0] == 'N'})), 'MP_NORMAL')
     return finish(m)
 
 
@@ -424,6 +529,7 @@ def leaf_material(name, scan, tint):
     m.set_editor_property('blend_mode', ue.BlendMode.BLEND_MASKED)
     m.set_editor_property('shading_model', ue.MaterialShadingModel.MSM_TWO_SIDED_FOLIAGE)
     m.set_editor_property('used_with_instanced_static_meshes', True)
+    m.set_editor_property('used_with_nanite', True)
     t = scan_textures(scan)
     d = sample(m, t['d'], None, kind_of(t['d']))
     col = custom(m, 'return lerp(D.rgb,dot(D.rgb,float3(.3,.59,.11)).xxx,.55)*float3(%f,%f,%f);' % tint, {'D': d})
@@ -526,7 +632,7 @@ def build_ground():
     for name in sorted(G):
         if name.startswith(('SM_Near_', 'SM_Pebbles_')):
             place_at_origin(name, 'Ground')
-    a = b.put('Plane', 'Water', 'River', (20000, 0, 0), (120000, 120000, 100), label='RiverSurface', shadow=False)  # it goes on behind the road to the remains
+    a = b.put('Plane', 'Water', 'River', (-5000, 0, 0), (230000, 230000, 100), label='RiverSurface', shadow=False)  # from the reeds of realm_shape.py to behind the road to the remains
     a.static_mesh_component.set_material(0, M['Water'])
 
 
@@ -538,7 +644,7 @@ def place_at_origin(name, mat):
 
 
 def build_cavern():
-    a = b.put('Sphere', 'Stars', 'Cavern', (20000, 0, 0), (118000, 118000, 70000), label='StarCeiling', shadow=False)  # round everything one can walk to
+    a = b.put('Sphere', 'Stars', 'Cavern', (-5000, 0, 0), (230000, 230000, 230000), label='StarCeiling', shadow=False)  # round everything one can walk to
     c = a.static_mesh_component
     c.set_editor_property('affect_dynamic_indirect_lighting', False)
     c.set_editor_property('affect_distance_field_lighting', False)
@@ -753,7 +859,7 @@ def build_light():
     named['Grade'].set_editor_property('settings', s)
     c = named['CaveMist'].component
     c.set_fog_density(.034)
-    c.set_editor_property('fog_cutoff_distance', 27000.)  # the stars are further off than that and stay clear
+    c.set_editor_property('fog_cutoff_distance', 68000.)  # the stars are further off than that and stay clear; the hanging tower is not
     c.set_editor_property('fog_inscattering_luminance', ue.LinearColor(.026, .050, .112, 1))
 
     # Drifting blue motes
@@ -814,6 +920,8 @@ def build_extension():
             actors.destroy_actor(a)
         elif folder == 'Siofra/Cavern' and p.x > dict(Ledge=15600, LedgeRock=15600, CaveWall=30000, FarWall=24000).get(str(a.get_actor_label()), 1e9):
             actors.destroy_actor(a)  # the mountains of cleft_mesh.py stand there
+        elif folder == 'Siofra/Cavern' and p.x < 6800 and str(a.get_actor_label()) == 'CaveWall':
+            actors.destroy_actor(a)  # and here the rock of realm_mesh.py
 
     for x, y in fires:
         fire(x, y)
@@ -834,6 +942,58 @@ def build_extension():
     ferns(130, (12500, 17500), 10600, 16700, bank(1200, 3000))
     for name, (eye, target, focal) in views.items():
         cam(name, (eye[0], eye[1], g.ground(*eye) + 165), target, focal)
+    forest(fires + [FIRE])
+
+
+# Where the visitor walks along the bank: the way of ASiofraJourney::WalkAlone in SiofraJourney.cpp
+WALK = ((5600, -300), (6650, -300), (6900, -270), (7100, -170), (7300, 110), (7700, 460), (8400, 250), (9100, 230), (9900, 380), (10700, 330), (11300, 120), (11900, -270), (12600, -330),
+        (13300, -500), (14000, -740), (14700, -960), (15300, -1190), (15800, -1400), (16700, -1770))
+
+
+def forest(fires, giants=9, trees=62):
+    """The trees of the two kilometres before (realm_wood.py) go on along this bank, so that both are one river: thick behind the colonnades, in groves between them, and
+    nothing between the visitor and the blue gate."""
+    dice = random.Random(77)                                # its own, or all that is scattered elsewhere would lie differently
+    for name in ('Bark', 'Leaf'):
+        M[name] = ue.load_asset('/Game/Journey/Fight/Materials/M_' + name)  # HOME in realm_paint.py
+        if not M[name]:
+            raise RuntimeError('run build_realm.py first: M_' + name)
+    way = [(x0 + (x1 - x0) * k / 10, y0 + (y1 - y0) * k / 10) for (x0, y0), (x1, y1) in zip(WALK, WALK[1:]) for k in range(10)]
+    full = [(x, y, 330.) for x, y in fires] + [(x, y, 230.) for x, y, _ in COLUMNS]
+    for a in actors.get_all_level_actors():
+        if a.actor_has_tag(b.TAG) and str(a.get_folder_path()) in ('Siofra/Rocks', 'Siofra/Rubble', 'Siofra/Temple') and isinstance(a, ue.StaticMeshActor):
+            p, half = a.get_actor_bounds(False)
+            if max(half.x, half.y) > 70:
+                full.append((p.x, p.y, max(half.x, half.y) * .8))
+    stand = {}
+
+    def grow(many, kinds, sizes, near, far, foot, off_way, last, sink):
+        done = 0
+        for _ in range(many * 400):
+            x, side = dice.uniform(5300, last), dice.choice((-1, 1))
+            y = shore_y(x, side) + side * dice.uniform(near, far)
+            size = dice.uniform(*sizes)
+            if g.noise(x / 900., y / 900., 51) < (.42 if many > 20 else .2) or min(math.hypot(x - p, y - q) for p, q in way) < off_way:
+                continue
+            if any(math.hypot(x - p, y - q) < r + foot * size for p, q, r in full):
+                continue
+            kind = dice.choice(kinds)
+            t = ue.Transform(ue.Vector(x, y, g.ground(x, y) - sink * size), rot(dice.gauss(0, 1.2), dice.gauss(0, 1.2), dice.uniform(0, 360)), ue.Vector(size, size, size))
+            for mesh, paint in (('SM_PropWood', 'Bark'), ('SM_Leaf', 'Leaf')):
+                if mesh + kind in G:
+                    stand.setdefault((mesh + kind, paint), []).append(t)
+            full.append((x, y, foot * size))
+            done += 1
+            if done == many:
+                break
+        return done
+    big = grow(giants, 'AABBC', (.72, 1.1), 1500, 3700, 420., 1300., 14600, 40)
+    small = grow(trees, 'DEF', (.65, 1.35), 60, 3300, 110., 430., 15500, 14)
+    for (name, paint), t in sorted(stand.items()):
+        c = scatter(G[name], paint, 'Forest', t)
+        if paint == 'Leaf':
+            c.set_editor_property('world_position_offset_disable_distance', 3500)
+    ue.log('SIOFRA the bank has %d giants and %d trees' % (big, small))
 
 
 MOUTH = (16710., -2060.)  # middle of the cleft

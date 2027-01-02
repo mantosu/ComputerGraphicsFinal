@@ -124,6 +124,7 @@ float up=max(d.z,0.);
 float ahead=.5+.5*d.x/max(length(d.xy),.001);
 float roll=f.fbm(float3(d.xy*3.2,d.z*7.+T*.012)+f.fbm(d*5.+T*.01)*.8);
 float band=(.74*exp(-pow(up/.125,1.1))+.26*exp(-pow(up/.42,1.4)))*lerp(.42,1.,ahead*ahead);  // in both pictures of the original it is bright only low down
+band*=1.+Round*exp(-up/.10)*(1./lerp(.42,1.,ahead*ahead)-1.);  // once one may turn round, the horizon is as bright on all sides as the fog before it
 float3 low=float3(%f,%f,%f)*1.15, high=float3(.0036,.0205,.0225);
 float3 air=lerp(high,low,band)*lerp(.78,1.20,roll);
 """ % MIST
@@ -131,19 +132,19 @@ float3 air=lerp(high,low,band)*lerp(.78,1.20,roll);
 
 def sky():
     m = b.new_material('M_MarshSky', unlit=True, two_sided=True)
-    out(custom(m, SKY + 'return air;', {'V': node(m, 'CameraVectorWS'), 'T': node(m, 'Time')}), 'MP_EMISSIVE_COLOR')
+    out(custom(m, SKY + 'return air;', {'V': node(m, 'CameraVectorWS'), 'T': node(m, 'Time'), 'Round': now(m, 'Round')}), 'MP_EMISSIVE_COLOR')
     return finish(m)
 
 
 def clock():
     """What materials can read of the film: Now, its own time (the renderer's clock also counts the frames it warms up with), and Lit, how far
-    the light in the antlers has risen. Blue is 1 as long as the blue gate is shut (build_gate.py)."""
+    the light in the antlers has risen. Blue is 1 as long as the blue gate is shut (build_gate.py). Round is 0 in the film and 1 once one walks in the marsh, see SKY."""
     path = i.HOME + '/MPC_Ancestor'
     c = ue.load_asset(path) if assets.does_asset_exist(path) else b.tools.create_asset(
         'MPC_Ancestor', i.HOME, ue.MaterialParameterCollection, ue.MaterialParameterCollectionFactoryNew())
     rows = list(c.get_editor_property('scalar_parameters'))
     have = [str(p.get_editor_property('parameter_name')) for p in rows]
-    for name, value in (('Now', 0.), ('Lit', 0.), ('Blue', 1.)):
+    for name, value in (('Now', 0.), ('Lit', 0.), ('Blue', 1.), ('Round', 0.)):
         if name not in have:
             p = ue.CollectionScalarParameter()
             p.set_editor_property('parameter_name', name)
@@ -264,13 +265,13 @@ def tooth():
     out(custom(m, SKY + """
 float away=length(P-C), root=900.+1.05*away;
 float seen=lerp(.36,.12,saturate((away-2200.)/5800.))*smoothstep(root*.90,root*.45,P.z);
-return air*(1.-seen*lerp(.72,1.15,f.fbm(float3(P.xy/45.,P.z/500.))));""", {'V': node(m, 'CameraVectorWS'), 'T': node(m, 'Time'), 'P': node(m, 'WorldPosition'), 'C': node(m, 'CameraPositionWS')}),
+return air*(1.-seen*lerp(.72,1.15,f.fbm(float3(P.xy/45.,P.z/500.))));""", {'V': node(m, 'CameraVectorWS'), 'T': node(m, 'Time'), 'P': node(m, 'WorldPosition'), 'C': node(m, 'CameraPositionWS'), 'Round': now(m, 'Round')}),
         'MP_EMISSIVE_COLOR')
     out(node(m, 'Constant', r=1.), 'MP_OPACITY')
     return finish(m)
 
 
-def cloth(title, color, rough):
+def cloth(title, color, rough, hooded=False):
     """What the visitor wears. uv is (round the body, metres above the ground): woven wool, faded where it is rubbed, and mud at the hem. From uv.x = 10 on it is
     the sword at their side (sword() in visitor_rig.py): 10 leather of the scabbard, 12 bronze, 14 the bound grip and the straps."""
     m = b.new_material(title, two_sided=True)
@@ -280,19 +281,20 @@ def cloth(title, color, rough):
     code = NOISE + """
 float sword=step(5.,U.x), kind=floor((U.x-10.)*.5+.01), metal=sword*step(.5,kind)*step(kind,1.5);
 float worn=f.fbm(float3(U.x*9.,U.y*3.,2.)), fleck=f.fbm(float3(U.x*4.+3.,U.y*2.2,9.)), rub=f.fbm(float3(U.x*7.,U.y*31.,kind*5.));
-float2 weave=float2(f.n(float3(U.x*230.,U.y*17.,5.)),f.n(float3(U.x*19.,U.y*170.,8.)))-.5;  // threads, none like the next: an even grid shimmers from afar
+float2 weave=float2(f.n(float3(U.x*330.,U.y*52.,5.)),f.n(float3(U.x*56.,U.y*300.,8.)))-.5;  // threads, none like the next: an even grid shimmers from afar
 """
     out(custom(m, code + """
 float close=smoothstep(240.,90.,D);  // right before the lens one sees the single threads
 weave=lerp(weave,.45*weave+1.1*(float2(f.n(float3(U.x*760.,U.y*95.,15.)),f.n(float3(U.x*85.,U.y*620.,18.)))-.5),close);
 float3 dye=float3(%f,%f,%f), pale=lerp(dot(dye,float3(.3,.59,.11)).xxx*1.2,dye*1.15,.72);
-float3 c=lerp(dye*.62,pale,smoothstep(.34,.70,worn))*(1.+.34*(weave.x+weave.y));
-c*=lerp(1.,.55,smoothstep(.52,.70,fleck));                                         // damp and old stains
+float3 c=lerp(dye*.62,pale,smoothstep(.34,.70,worn))*(1.+.26*(weave.x+weave.y));
+c*=lerp(1.,.80,smoothstep(.46,.78,fleck));                                       // damp and old stains
 c=lerp(c,float3(.034,.030,.022),.8*smoothstep(.66,.30,U.y+.30*(worn-.5)));         // mud
 c*=1.+.45*pow(1.-saturate(abs(dot(normalize(N),V))),2.5);                        // the fuzz of the wool catches the light along its folds
 float3 hide=lerp(float3(.016,.010,.007),float3(.085,.048,.026),smoothstep(.45,.75,rub));
 float3 bronze=lerp(float3(.070,.075,.052),float3(.52,.37,.19),smoothstep(.34,.62,rub));
-return lerp(c,lerp(hide,bronze,metal),sword);""" % color, {'U': uv, 'D': node(m, 'PixelDepth'), 'N': node(m, 'VertexNormalWS'), 'V': node(m, 'CameraVectorWS')}), 'MP_BASE_COLOR')
+c*=lerp(%f,1.,smoothstep(.01,.16,U.y));                                         // the inside of the hood has U.y=0 (visitor_rig.py): no fire shall show a face of cloth there
+return lerp(c,lerp(hide,bronze,metal),sword);""" % (*color, .03 if hooded else 1.), {'U': uv, 'D': node(m, 'PixelDepth'), 'N': node(m, 'VertexNormalWS'), 'V': node(m, 'CameraVectorWS')}), 'MP_BASE_COLOR')
     out(custom(m, code + 'return lerp(%f,lerp(.62,.36,metal)+.25*(rub-.5),sword);' % rough, {'U': uv}, scalar=True), 'MP_ROUGHNESS')
     out(custom(m, code + 'return metal*smoothstep(.30,.55,rub);', {'U': uv}, scalar=True), 'MP_METALLIC')
     out(custom(m, 'return lerp(.12,.42,step(5.,U.x));', {'U': uv}, scalar=True), 'MP_SPECULAR')  # wool does not shine
@@ -324,10 +326,10 @@ return normalize(N-g*(1.-.5*worn));""", dict(pins, N=node(m, 'VertexNormalWS')))
     return finish(m)
 
 
-def veil(title, size, shape, thick, cover, steps=40, more=()):
+def veil(title, size, shape, thick, cover, steps=40, more=(), first=''):
     """Glowing mist or fire in a box of this size (cm). shape: HLSL that sets k, how dense it is at q (cm from the middle of the box), and c, its colour.
     thick: cm of k=1 after which one hardly sees through; cover: how much of what lies behind it hides. The lens may stand inside.
-    more: what else of clock() the shape reads."""
+    more: what else of clock() the shape reads. first: HLSL that is done once for every pixel, before the way through the box (o: the lens from the middle of the box, d: where it looks)."""
     m = b.new_material(title, unlit=True, two_sided=True)
     m.set_editor_property('blend_mode', ue.BlendMode.BLEND_ALPHA_COMPOSITE)
     m.set_editor_property('disable_depth_test', True)  # solid things are met on the way, see SD
@@ -340,6 +342,7 @@ float3 o=C-O, a=(-box-o)/d, b=(box-o)/d, lo=min(a,b), hi=max(a,b);
 float t0=max(0.,max(lo.x,max(lo.y,lo.z))), t1=min(hi.x,min(hi.y,hi.z));
 t1=min(t1,length(W-C)*SD/max(PD,1.));
 float dt=max(0.,t1-t0)/%d., see=1.; float3 sum=0;
+%s
 float j=frac(52.9829189*frac(dot(Parameters.SvPosition.xy,float2(.06711056,.00583715)))+.61803399*(ResolvedView.StateFrameIndex%%64u));
 for(int i=0;i<%d;i++){
   float3 q=o+d*(t0+(i+j)*dt), c=0; float k=0;
@@ -348,7 +351,7 @@ for(int i=0;i<%d;i++){
   float left=exp(-max(k,0.)*dt/%f);
   sum+=see*(1.-left)*c; see*=left;
 }
-return float4(sum,(1.-see)*%f);""" % (tuple(size) + (steps, steps, shape, thick, cover)),
+return float4(sum,(1.-see)*%f);""" % (tuple(size) + (steps, first, steps, shape, thick, cover)),
                {'W': node(m, 'WorldPosition'), 'C': node(m, 'CameraPositionWS'), 'O': node(m, 'ObjectPositionWS'), 'S': node(m, 'TwoSidedSign'),
                 'SD': node(m, 'SceneDepth'), 'PD': node(m, 'PixelDepth'), 'T': node(m, 'Time'), 'Lit': now(m, 'Lit'), **{name: now(m, name) for name in more}})
     n.set_editor_property('output_type', ue.CustomMaterialOutputType.CMOT_FLOAT4)
@@ -383,12 +386,16 @@ def glow_function():
     return finish(m)
 
 
+def cloak():
+    return cloth('M_VisitorCloak', (.062, .027, .024), .88, True)
+
+
 def common_materials():
     """What all levels of the film share."""
     kept = {k: ue.load_asset(SLICE_MATS + v) for k, v in dict(Fern='M_Fern', Grass='M_Grass', rock_moss_set_01='MI_rock_moss_set_01').items()}
     if None in kept.values():
         raise RuntimeError('missing materials: %s' % [k for k, v in kept.items() if not v])
-    return dict(kept, Mud=ground(), Cloak=cloth('M_VisitorCloak', (.150, .034, .024), .85), Legs=cloth('M_VisitorLegs', (.050, .042, .034), .6), LitGlow=glow_function())
+    return dict(kept, Mud=ground(), Cloak=cloak(), Legs=cloth('M_VisitorLegs', (.050, .042, .034), .6), LitGlow=glow_function())
 
 
 def build_materials():

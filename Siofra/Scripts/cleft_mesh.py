@@ -160,18 +160,26 @@ def wall(side, part):
     return sheet(*relief(line, step, seed, top, near, rough, sinks=3600 * part), side == 'R')
 
 
-# The ring round the river: up the left side against the current, across behind the visitor, and back along the right side
-RING = ([(16500, -7100)] + [(x, river_y(x) - 6250) for x in (14500, 12500, 10000, 7500, 5000)] + [(2700, -5900), (1750, -3600), (1650, -1100), (2200, 1500), (3500, 3900)]
-        + [(x, river_y(x) + 6250) for x in (6000, 8500, 11000, 13500)] + [(16100, 4900)])
+# The ring round the river, in two pieces: up the left side against the current, and back along the right side. Between them the way of realm_shape.py comes in;
+# both ends stand behind the rock of realm_mesh.py
+RING = ([(16500, -7100)] + [(x, river_y(x) - 6250) for x in (14500, 12500, 10000, 7500, 5000)] + [(2900, -5700), (2050, -4100), (1300, -3000), (200, -2500)],
+        [(200, 3000), (1500, 3200), (3200, 4000)] + [(x, river_y(x) + 6250) for x in (6000, 8500, 11000, 13500)] + [(16100, 4900)])
 
 
 def ring(step=42.):
-    pts = points_along(curve(RING, 2400), step)
-    line = [(x, y, nx, ny, i * step) for i, (x, y, nx, ny) in enumerate(faced(pts, step))]
+    pos, uv, tri, begun = [], [], [], 0.
+    for line in RING:
+        pts = points_along(curve(line, 2400), step)
+        line = [(x, y, nx, ny, begun + i * step) for i, (x, y, nx, ny) in enumerate(faced(pts, step))]
+        begun += len(pts) * step
 
-    def top(s):
-        return 4300 + 1300 * noise(s / 3100., 4.5) + 700 * noise(s / 1100., 1.5) + 260 * noise(s / 330., 7.5)
-    return sheet(*relief(line, step, 90000, top, lambda s: 0., lambda s: 1.5))
+        def top(s):
+            return 4300 + 1300 * noise(s / 3100., 4.5) + 700 * noise(s / 1100., 1.5) + 260 * noise(s / 330., 7.5)
+        p, u, t = sheet(*relief(line, step, 90000, top, lambda s: 0., lambda s: 1.5))
+        tri += [(a + len(pos), b + len(pos), c + len(pos)) for a, b, c in t]
+        pos += p
+        uv += u
+    return pos, uv, tri
 
 
 def ridge(step=70.):

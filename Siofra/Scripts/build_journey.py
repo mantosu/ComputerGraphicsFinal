@@ -14,10 +14,12 @@ sys.path.insert(0, ROOT + 'Scripts')
 import import_stag as i  # noqa: E402
 
 HOME, MAP = '/Game/Journey', '/Game/Maps/L_SiofraJourney'
-WALKED = ('L_SiofraSlice', 'L_SiofraAncestorRoad', 'L_SiofraAncestorGate')
+REALM = tuple('L_SiofraRealm_' + n for n in ('Hollow', 'Reeds', 'Wrecks', 'Steles', 'Village', 'Roots', 'Disc', 'Far'))
+WALKED = ('L_SiofraSlice', 'L_SiofraAncestorRoad', 'L_SiofraAncestorGate', 'L_SiofraAncestor') + REALM
 SOLID = ('SM_Near_', 'SM_GroundFar', 'SM_Cleft', 'SM_Column', 'SM_Plinth', 'SM_Lintel', 'SM_Drum', 'SM_Block', 'SM_Ashlar', 'SM_Paving', 'SM_Brazier',
-         'SM_Way', 'SM_GateCave', 'SM_GateArch', 'SM_GateRoot', 'SM_GreatArch', 'SM_FirePillar', 'SM_Marsh', 'SM_Tooth', 'rock_moss_set_01', 'rock_moss_set_02', 'boulder_01')
-GROUND = ('SM_Near_', 'SM_GroundFar', 'SM_Cleft', 'SM_Way', 'SM_Marsh', 'SM_Paving')  # what one stands on, however flat it is
+         'SM_Way', 'SM_GateCave', 'SM_GateArch', 'SM_GateRoot', 'SM_GreatArch', 'SM_FirePillar', 'SM_Marsh', 'SM_Tooth', 'rock_moss_set_01', 'rock_moss_set_02', 'boulder_01',
+         'SM_RealmGround', 'SM_RealmRock', 'SM_Prop', 'SM_Slab', 'SM_Heap')
+GROUND = ('SM_Near_', 'SM_GroundFar', 'SM_Cleft', 'SM_Way', 'SM_Marsh', 'SM_Paving', 'SM_RealmGround', 'SM_RealmRock', 'SM_Slab')  # what one stands on, however flat it is
 SMALL = 45.  # cm; what else is lower than that one steps over
 assets, tools = ue.EditorAssetLibrary, ue.AssetToolsHelpers.get_asset_tools()
 levels, actors = ue.get_editor_subsystem(ue.LevelEditorSubsystem), ue.get_editor_subsystem(ue.EditorActorSubsystem)
@@ -35,7 +37,7 @@ def sounds():
         name = os.path.splitext(os.path.basename(path))[0]
         i.bring(path, HOME + '/Sounds', name)
         wave = ue.load_asset(HOME + '/Sounds/' + name)
-        wave.set_editor_property('looping', name.startswith('S_Air'))
+        wave.set_editor_property('looping', name.startswith(('S_Air', 'S_Battle', 'S_Below')))
         assets.save_loaded_asset(wave, False)
     ue.log('SIOFRA sounds: %d' % len(assets.list_assets(HOME + '/Sounds')))
 
@@ -60,7 +62,7 @@ def stops(actor, part, mesh):
     if not mesh.get_name().startswith(SOLID):
         return False  # plants, water, sky, fire, what floats in the air, and the walls far off
     if isinstance(part, ue.InstancedStaticMeshComponent):
-        return mesh.get_name().startswith(('SM_Paving', 'SM_Ashlar'))  # the others are loose stones
+        return mesh.get_name().startswith(('SM_Paving', 'SM_Ashlar', 'SM_Slab', 'SM_Prop')) or actor.get_actor_label().endswith('_Solid')  # the others are loose stones
     middle, half = actor.get_actor_bounds(False)
     if actor.get_actor_label().startswith('Tooth'):
         return False  # they hang from the roof
@@ -115,7 +117,10 @@ def stage():
     ue.log('SIOFRA map saved')
 
 
-if __name__ == '__main__':
+if __name__ == '__main__' and os.environ.get('SIOFRA_ONLY') == 'sounds':  # nothing but these
+    sounds()
+    ue.log('SIOFRA journey built')
+elif __name__ == '__main__':
     visitor()
     sounds()
     screen()

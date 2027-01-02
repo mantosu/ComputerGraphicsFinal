@@ -25,7 +25,9 @@ def pick(res, kind):
     return next(r for r in (res if isinstance(res, tuple) else (res,)) if isinstance(r, kind))
 
 
-def main():
+def main(KEEP=KEEP, CLIPS=CLIPS, name='walker.json'):
+    """export_fighter.py takes more bones and more clips, into a file of its own."""
+    file = name
     os.makedirs(OUT, exist_ok=True)
     mesh = ue.load_asset(HOME + 'Meshes/SKM_Manny_Simple')
     dyn = ue.new_object(ue.DynamicMesh)
@@ -49,11 +51,12 @@ def main():
             frames.append([flat(poses.get_bone_pose(pose, n, ue.AnimPoseSpaces.WORLD)) for n in KEEP])
         data['clips'][name] = dict(seconds=seconds, frames=frames)
         print('SIOFRA clip %s: %.2f s, root goes from %s to %s, pelvis from %s to %s' % (name, seconds, frames[0][0][:3], frames[-1][0][:3], frames[0][1][:3], frames[-1][1][:3]))
-    with open(os.path.join(OUT, 'walker.json'), 'w') as f:
+    with open(os.path.join(OUT, file), 'w') as f:
         json.dump(data, f)
     print('SIOFRA walker: %d points, %d triangles' % (len(pos), len(tri)))
     print('SIOFRA rest', [(n, r[:3]) for n, r in zip(KEEP, data['rest'])])
-    print('SIOFRA walker exported')
+    print('SIOFRA %s exported' % file[:-5])
 
 
-main()
+if __name__ == '__main__':
+    main()

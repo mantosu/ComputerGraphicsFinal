@@ -17,8 +17,8 @@ import slice_mesh as g
 import twin_mesh
 
 OUT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'SourceAssets', 'generated')
-# These come from cg_mesh.py, gate_mesh.py and court_mesh.py, which need numpy
-ELSEWHERE = ('SM_GateCave', 'SM_Way', 'SM_GateArch', 'SM_GateRoot', 'SM_Stairs', 'SM_FirePillar', 'SM_Great', 'SM_Trunk', 'SM_Tree', 'SM_HornRemains')
+# These come from cg_mesh.py, gate_mesh.py, court_mesh.py, realm_mesh.py and arms_mesh.py, which need numpy
+ELSEWHERE = ('SM_GateCave', 'SM_Way', 'SM_GateArch', 'SM_GateRoot', 'SM_Stairs', 'SM_FirePillar', 'SM_Great', 'SM_Trunk', 'SM_Tree', 'SM_HornRemains', 'SM_Realm', 'SM_Arm')
 
 # Each finer layer lies on top; the coarser one dips under it to avoid z-fighting.
 def far(x, y):

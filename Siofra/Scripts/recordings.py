@@ -20,7 +20,8 @@ import sound  # noqa: E402
 HOME = os.path.join(HERE, '..', 'SourceAssets', 'RecordedSounds')
 FILES = dict(elk1='nps/yell-ElkBugle1', elk2='nps/yell-ElkBugle2', music='music/ShadowsAndDust',
              boots='freesound/521590_boots_on_stone', tunnel='freesound/679103_stone_tunnel', wade='freesound/583756_wet_footsteps',
-             horse='freesound/479696_horse_in_water')
+             horse='freesound/479696_horse_in_water', death='given/death', below='given/below', kill='given/kill', stagger='given/stagger', kindle='given/kindle', cavewater='given/cavewater', thrust='given/thrust', pullout='given/pullout',
+             stage1='given/stage1', stage2='given/stage2', skirmish='given/skirmish')
 HISS = dict(horse=(15.3, 16.8), wade=(4.88, 5.55))  # where a noisy one holds nothing but its noise
 DONE = {}
 
@@ -95,7 +96,7 @@ def steps(name, a='0', z='1e5', rise='5'):
 
 def wav():
     for name, path in FILES.items():
-        src = next((os.path.join(HOME, path + e) for e in ('.mp3', '.orig.wav', '.flac') if os.path.exists(os.path.join(HOME, path + e))), None)
+        src = next((os.path.join(HOME, path + e) for e in ('.mp3', '.orig.wav', '.flac', '.mp4') if os.path.exists(os.path.join(HOME, path + e))), None)
         if src:
             sound.ffmpeg('-i', src, '-ar', sound.SR, '-ac', 2, '-c:a', 'pcm_s16le', os.path.join(HOME, path + '.wav'))
         print('%-8s %s' % (name, src or 'not here yet'))

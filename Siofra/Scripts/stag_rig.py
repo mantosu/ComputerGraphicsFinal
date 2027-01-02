@@ -2,6 +2,7 @@
 
 python -E -P stag_rig.py look    draws the weights and a few poses to Saved/Stag/rig_*.png
 python -E -P stag_rig.py write   writes SourceAssets/ShadowStag/rig/SK_AncestorStag.glb, with the coat of stag_hair.py and the antlers of stag_antlers.py
+python -E -P stag_rig.py moves   writes only what it does in the fight to SourceAssets/ShadowStag/rig/SK_StagMoves.glb; with look: Saved/Stag/rig_moves.png too
 
 Everything here is in cm with x to the animal's left, y to its tail, z up; 205 of these stand for the height of the model as it came (it was .98 high).
 Each bone's own axes are those of the world while the animal rests, so a pose is one turn and one place per bone.
@@ -143,6 +144,19 @@ class Source:
         for n, (base, seconds, _) in MADE.items():  # the same breathing over and over
             f = np.arange(round(seconds * FPS) + 1) % (len(self.root[base]) - 1)
             self.clips[n], self.root[n], self.seconds[n] = tuple(v[f] for v in self.clips[base]), self.root[base][f], seconds
+        hooves = [AT[leg[-1]] for leg in LEGS]
+        for n, (row, seconds, _) in FIGHT.items():
+            frames = []
+            for base in row:
+                turn, at = self.clips[base]
+                # Every clip of the pack stands somewhere else: all of them begin where it breathes
+                off = (self.clips['IdleBreathe'][1][0, hooves] - self.clips[row[0]][1][0, hooves]).mean(0) * (1, 1, 0)
+                frames += [(turn[f], at[f] + off) for f in range(len(turn))]
+            last, many = len(self.clips[row[-1]][0]), round(seconds * FPS) + 1
+            while len(frames) < many:
+                frames += frames[-last:]
+            self.clips[n] = tuple(np.array(v) for v in zip(*frames[:many]))
+            self.root[n], self.seconds[n] = np.zeros((many, 3)), seconds
 
     def read(self, rows):
         rows = rows[:, self.row]
@@ -289,12 +303,20 @@ MADE = {
     'LowBreathe': ('IdleBreathe', 8., ((0, HANGS),)),
     'Lift': ('IdleBreathe', 16 * SLOW, tuple((s * SLOW, how) for s, how in ((0, HANGS), (1.2, HANGS), (4.8, CALLS), (8.2, CALLS), (11.4, WALKS), (16, WALKS)))),
 }
+# What it does in the fight; these go into a file of their own (moves below), so that the animal of the film is left alone. (clips one after the other, the last one over and
+# over; seconds; how it carries its neck). Fall: its knees give way, it lies, holds its head up once more and then lets it down on the water. On its side its antlers would be in the ground
+UPRIGHT, SINKS, LIES = (0, 0, 0, 0, 0, 1.), (4, 34, 46, 50, -4, 1.05), (10, 84, 104, 108, -8, 1.35)
+FIGHT = {
+    'Flinch': (('GetHit',), 20 / FPS, ((0, WALKS),)),
+    'Fall': (('GoToRest', 'Rest'), 3.6, ((0, WALKS), (.5, SINKS), (1.35, UPRIGHT), (1.75, UPRIGHT), (3.3, LIES))),
+}
 CARRY = {'Walk': WALKS, 'Walk_RM': WALKS, 'WalkTurnL': WALKS, 'WalkTurnR': WALKS, 'IdleBreathe': WALKS}
 
 
 def carry(name, clock):
     """For every frame how far every bone of NECK leans, and the neck's length. The Ancestor Spirit walks with its head below the hump, no stag of flesh does."""
-    keys = MADE[name][2] if name in MADE else ((0, CARRY.get(name, (0,) * 5 + (1.,))),)
+    made = MADE.get(name) or FIGHT.get(name)
+    keys = made[2] if made else ((0, CARRY.get(name, (0,) * 5 + (1.,))),)
     at = np.array([k[0] for k in keys], float)
     want = np.array([k[1] for k in keys], float)
     res = np.empty((len(clock), 6))
@@ -433,8 +455,8 @@ def quats(m):
 G = np.array([[1., 0, 0], [0, 0, 1], [0, -1, 0]])  # ours to glTF's: y up, the animal looks along +z
 
 
-def write(path, pos, tri, uv, top, share, src, coat, horns):
-    """coat: what stag_hair.grow gave; horns: what stag_antlers.grow gave."""
+def write(path, pos, tri, uv, top, share, src, coat, horns, names=CLIPS + tuple(MADE)):
+    """coat: what stag_hair.grow gave; horns: what stag_antlers.grow gave; names: which clips."""
     # One point per corner that differs in uv
     flat = uv.reshape(-1, 2)
     key = np.concatenate([tri.reshape(-1, 1).astype('f8'), np.round(flat, 6)], 1)
@@ -475,7 +497,7 @@ def write(path, pos, tri, uv, top, share, src, coat, horns):
     bones = dict(joints=list(range(1, len(NAMES) + 2)), skeleton=1, inverseBindMatrices=add(np.array(bind, 'f4').reshape(-1, 16), 'MAT4'))
 
     clips = []
-    for name in CLIPS + tuple(MADE):
+    for name in names:
         t, at = motion(src, name)
         root = src.root[name] if name.endswith('_RM') else np.zeros((len(t), 3))
         clock = np.linspace(0, src.seconds[name], len(t)).astype('f4')
@@ -511,8 +533,23 @@ def write(path, pos, tri, uv, top, share, src, coat, horns):
     print('%s: %d + %d + %d triangles, %d bones, %d clips, %.0f MB' % (os.path.basename(path), len(tri), len(ht), len(at_), len(NAMES) + 1, len(clips), len(blob) / 1e6))
 
 
+def moves(src):
+    """Only the clips of FIGHT and one small triangle that hangs from every kind of thing a file like this must have; import_moves.py takes the clips out of it."""
+    pos, tri, uv = REST[:3].copy() + [[0, 0, 0], [1, 0, 0], [0, 1, 1]], np.array([[0, 1, 2]]), np.zeros((1, 3, 2))
+    top, share = np.zeros((3, 4), 'i8'), np.tile([1., 0, 0, 0], (3, 1))
+    normal = np.tile([0., 0, 1], (3, 1))
+    write(os.path.join(sl.SHADOW, 'rig', 'SK_StagMoves.glb'), pos, tri, uv, top, share, src, (pos, tri, uv[0], top, share), (pos, tri, normal, uv[0], top, share), tuple(FIGHT))
+
+
 def main():
     src = Source()
+    if 'moves' in sys.argv:
+        moves(src)
+        if 'look' in sys.argv:
+            pos, tri, _ = thin()
+            kept = np.load(os.path.join(sl.OUT, 'weights.npz'))
+            sheet(pos, tri, kept['top'], kept['share'], src, 'rig_moves.png', [('Flinch', 0), ('Flinch', 5), ('Flinch', 12), ('Fall', 14), ('Fall', 28), ('Fall', 48), ('Fall', 75), ('Fall', 108)])
+        return
     pos, tri, uv = thin()
     normal = sl.normals(pos, tri)
     top, share, skin = weights(src, pos, tri, normal)
